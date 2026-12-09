@@ -20,11 +20,11 @@ test("settings center exposes one selected module with reciprocal tab-panel labe
   assert.equal([...settingsHtml.matchAll(/role="tablist"/g)].length, 1);
   const tabs = [...settingsHtml.matchAll(/<button\b[^>]*role="tab"[^>]*>/g)].map(match => match[0]);
   const panels = [...settingsHtml.matchAll(/<section\b[^>]*role="tabpanel"[^>]*>/g)].map(match => match[0]);
-  assert.equal(tabs.length, 3);
-  assert.equal(panels.length, 3);
+  assert.equal(tabs.length, 4);
+  assert.equal(panels.length, 4);
   assert.equal(tabs.filter(tab => /aria-selected="true"/.test(tab)).length, 1);
   assert.equal(panels.filter(panel => !/\bhidden\b/.test(panel)).length, 1);
-  for (const [section, label] of [["general", "通用"], ["ai", "AI 服务"], ["storage", "数据存储"]]) {
+  for (const [section, label] of [["general", "通用"], ["appearance", "外观"], ["ai", "AI 服务"], ["storage", "数据存储"]]) {
     const tab = tabs.find(value => value.includes(`data-settings-section="${section}"`));
     const panel = panels.find(value => value.includes(`data-settings-section="${section}"`));
     assert.ok(tab && panel, section);
@@ -70,7 +70,7 @@ test("settings ledger keeps the fixed header, wraps paths and reflows navigation
   assert.match(layoutCss, /\.settings-center\s*\{[^}]*grid-template-columns:\s*172px minmax\(0, 1fr\)/s);
   assert.match(layoutCss, /\.settings-center__content\s*\{[^}]*overflow-y:\s*auto/s);
   assert.match(layoutCss, /@media \(max-width: 639px\)[\s\S]*?\.settings-center\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
-  assert.match(layoutCss, /@media \(max-width: 639px\)[\s\S]*?\.settings-nav\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(layoutCss, /@media \(max-width: 639px\)[\s\S]*?\.settings-nav\s*\{[^}]*grid-template-columns:\s*repeat\(4, minmax\(0, 1fr\)\)/);
   assert.match(componentsCss, /\.settings-path\s*\{[^}]*overflow-wrap:\s*anywhere/s);
   assert.match(componentsCss, /\.settings-center-dialog\s*\{[^}]*width:\s*min\(820px, calc\(100vw - 32px\)\)/s);
   assert.match(componentsCss, /\.settings-switch input:focus-visible/);
@@ -79,6 +79,14 @@ test("settings ledger keeps the fixed header, wraps paths and reflows navigation
   const motion = motionCss.match(/@keyframes settings-section-enter\s*\{[\s\S]*?\n\}/)?.[0] || "";
   assert.doesNotMatch(motion, /filter:|height:|width:|padding:|margin:/);
   assert.match(motionCss, /prefers-reduced-motion: reduce/);
+});
+
+test("the appearance panel has a separate preview, both adjustment controls and explicit apply", () => {
+  for (const id of ["background-preview", "background-blur", "background-transparency",
+    "background-apply", "background-restore"]) {
+    assert.ok(settingsHtml.includes(`id="${id}"`), id);
+  }
+  assert.match(html, /id="app-background"[^>]*aria-hidden="true"/);
 });
 
 test("selected settings tab icons inherit the jade foreground while migration warning stays vermilion", () => {

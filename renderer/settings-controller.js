@@ -5,7 +5,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function settingsControllerModule() {
   "use strict";
 
-  const SECTIONS = ["general", "ai", "storage"];
+  const SECTIONS = ["general", "appearance", "ai", "storage"];
   const SELECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const RECOVERY_COPY = {
     configuration: "运行数据配置无法读取，已使用安全的默认目录。请保留原数据并检查目录配置。",
@@ -27,7 +27,7 @@
     (/^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\[^\\]+/.test(value) || value.startsWith("/")) ? value : null;
 
   function create({ document, desktop, aiProvider, motion, readAIConfig, writeAIConfig,
-    readRetentionPolicy, saveRetentionPolicy, notify }) {
+    readRetentionPolicy, saveRetentionPolicy, background, notify }) {
     const byId = id => document.getElementById(id);
     const modal = byId("settings-modal");
     const nav = modal.querySelector('[role="tablist"]');
@@ -79,6 +79,7 @@
         tabs[index].setAttribute("tabindex", selected ? "0" : "-1");
         panels[index].hidden = !selected;
       });
+      background?.setPanelState(modal.open, section === "appearance");
       if (focus) tabs[SECTIONS.indexOf(section)].focus({ preventScroll: true });
     }
 
@@ -160,6 +161,7 @@
     }
 
     function restoreFocus() {
+      background?.setPanelState(false, false);
       maskKey(false);
       const target = previousFocus?.isConnected ? previousFocus : byId("task-title");
       previousFocus = null;

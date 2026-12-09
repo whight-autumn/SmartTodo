@@ -64,7 +64,7 @@ function fixture(t, overrides = {}) {
       return null;
     }
   };
-  const sections = ["general", "ai", "storage"];
+  const sections = ["general", "appearance", "ai", "storage"];
   for (const id of ["settings-modal", "settings-nav", "sheet", "close-settings", "global-settings-btn",
     "ai-settings-btn", "task-title", "auto-start-input", "auto-start-status", "provider-select",
     "base-url-input", "model-input", "api-key-input", "toggle-api-key-btn", "ai-key-hint",
@@ -104,7 +104,7 @@ function fixture(t, overrides = {}) {
 }
 
 function assertSection(f, section) {
-  for (const s of ["general", "ai", "storage"]) {
+  for (const s of ["general", "appearance", "ai", "storage"]) {
     assert.equal(f.get(`settings-tab-${s}`).getAttribute("aria-selected"), String(s === section));
     assert.equal(f.get(`settings-tab-${s}`).getAttribute("tabindex"), s === section ? "0" : "-1");
     assert.equal(f.get(`settings-panel-${s}`).hidden, s !== section);

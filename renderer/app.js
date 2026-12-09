@@ -2196,6 +2196,7 @@ els.fileInput.addEventListener("change", e => {
 /* ==========================================================
    设置模块
    ========================================================== */
+const backgroundController = window.BackgroundController?.create({ document, desktop: window.desktop, notify: showToast });
 const settingsController = window.SettingsController.create({
   document,
   desktop: window.desktop,
@@ -2209,7 +2210,8 @@ const settingsController = window.SettingsController.create({
     aiKey = nextConfig.apiKey;
   },
   readRetentionPolicy: () => taskRetention.readRetentionPolicy(localStorage),
-  saveRetentionPolicy: saveTaskRetentionPolicy,
+  saveRetentionPolicy: value => saveTaskRetentionPolicy(value),
+  background: backgroundController,
   notify: showToast
 });
 window.addEventListener("beforeunload", () => settingsController.dispose());
@@ -2293,6 +2295,7 @@ function init() {
   iconUtils.mountIcons(document);
   initTheme();
   initBrightness();
+  backgroundController?.init();
   renderInitialVersion();
   initializeTaskWidgetVisibility();
   applyAICollapseState();

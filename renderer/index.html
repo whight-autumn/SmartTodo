@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="app-background" class="app-background" aria-hidden="true"></div>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <div class="app-shell">
@@ -190,6 +191,9 @@
           <button id="settings-tab-general" class="settings-tab" type="button" role="tab" data-settings-section="general" aria-controls="settings-panel-general" aria-selected="true" tabindex="0">
             <span data-icon="general" aria-hidden="true"></span><span>通用</span>
           </button>
+          <button id="settings-tab-appearance" class="settings-tab" type="button" role="tab" data-settings-section="appearance" aria-controls="settings-panel-appearance" aria-selected="false" tabindex="-1">
+            <span data-icon="image" aria-hidden="true"></span><span>外观</span>
+          </button>
           <button id="settings-tab-ai" class="settings-tab" type="button" role="tab" data-settings-section="ai" aria-controls="settings-panel-ai" aria-selected="false" tabindex="-1">
             <span data-icon="analyze" aria-hidden="true"></span><span>AI 服务</span>
           </button>
@@ -215,6 +219,39 @@
             </div>
             <footer class="settings-panel__actions settings-panel__actions--inline">
               <p id="auto-start-status" class="settings-status" role="status" aria-live="polite">更改后立即生效。</p>
+            </footer>
+          </section>
+          <section id="settings-panel-appearance" class="settings-panel" role="tabpanel" data-settings-section="appearance" aria-labelledby="settings-tab-appearance" tabindex="0" hidden>
+            <header class="settings-panel__head">
+              <h4>界面背景</h4>
+              <p>选择本地图片或视频，预览后应用到主窗口。</p>
+            </header>
+            <div class="background-settings">
+              <div class="background-file">
+                <button id="background-choose" class="btn btn-secondary" type="button"><span data-icon="image" aria-hidden="true"></span>选择媒体</button>
+                <p id="background-file-name" class="hint">当前使用主题背景</p>
+              </div>
+              <div class="background-preview" role="img" aria-label="当前主题和背景效果预览">
+                <div id="background-preview" class="background-preview__media" aria-hidden="true"></div>
+                <div class="background-preview__sample" aria-hidden="true">
+                  <span class="background-preview__title">任务工作台</span>
+                  <span class="background-preview__tag">进行中</span>
+                  <span class="background-preview__row">整理今日待办</span>
+                </div>
+              </div>
+              <label class="background-range" for="background-blur">
+                <span>模糊度</span><input id="background-blur" type="range" min="0" max="24" value="12" disabled>
+                <output id="background-blur-value" for="background-blur">12 px</output>
+              </label>
+              <label class="background-range" for="background-transparency">
+                <span>透明度</span><input id="background-transparency" type="range" min="0" max="100" value="35" disabled>
+                <output id="background-transparency-value" for="background-transparency">35%</output>
+              </label>
+            </div>
+            <footer class="settings-panel__actions background-actions">
+              <p id="background-status" class="settings-status" role="status"></p>
+              <button id="background-restore" class="btn btn-secondary" type="button" disabled>恢复默认背景</button>
+              <button id="background-apply" class="btn btn-primary" type="button" disabled>应用背景</button>
             </footer>
           </section>
           <section id="settings-panel-ai" class="settings-panel" role="tabpanel" data-settings-section="ai" aria-labelledby="settings-tab-ai" tabindex="0" hidden>
@@ -336,6 +373,7 @@
   <script src="vendor/gsap.min.js"></script>
   <script src="motion.js"></script>
   <script src="settings-controller.js"></script>
+  <script src="background-controller.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

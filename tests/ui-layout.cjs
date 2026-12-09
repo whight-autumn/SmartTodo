@@ -110,7 +110,7 @@ async function verifySettingsLayout(window, viewport, theme) {
   const label = `${viewport.width}x${viewport.height}@${viewport.zoom} ${theme}`;
   if (result.modules.some(module => module.headerMoved)) process.stdout.write(JSON.stringify({ label, modules: result.modules }) + "\n");
   assert.equal(result.theme, theme, label);
-  assert.equal(result.tabsReachable, true, `${label} all three tabs remain reachable`);
+  assert.equal(result.tabsReachable, true, `${label} all four tabs remain reachable`);
   assert.equal(result.tabsOverlap, false, `${label} tabs overlap`);
   assert.equal(result.longPathPresent, true, `${label} long Chinese destination fixture`);
   assert.equal(result.orientation, result.viewport <= 639 ? "horizontal" : "vertical", `${label} navigation orientation`);

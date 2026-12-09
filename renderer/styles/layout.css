@@ -123,7 +123,7 @@
 
 @media (max-width: 639px) {
   .settings-center { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .settings-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: normal; gap: 4px; padding: 10px 12px; }
+  .settings-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: normal; gap: 4px; padding: 10px 12px; }
   .settings-panel { padding: 20px 16px; }
   .task-composer__details, .form-row { grid-template-columns: minmax(0, 1fr); }
   .time-label { grid-column: auto; }

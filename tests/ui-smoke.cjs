@@ -1340,6 +1340,7 @@ app.whenReady().then(async () => {
       byId("settings-tab-storage").click();
       check(selected() === "settings-tab-storage" && !byId("settings-panel-storage").hidden, "tab click selects storage");
       keyboard("Home"); check(selected() === "settings-tab-general", "Home selects first tab");
+      keyboard("ArrowDown"); check(selected() === "settings-tab-appearance", "ArrowDown selects appearance");
       keyboard("ArrowDown"); check(selected() === "settings-tab-ai", "ArrowDown selects AI");
       keyboard("ArrowRight"); check(selected() === "settings-tab-storage", "ArrowRight selects storage");
       keyboard("ArrowRight"); check(selected() === "settings-tab-general", "ArrowRight wraps");
