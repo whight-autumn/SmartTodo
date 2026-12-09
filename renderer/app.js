@@ -7,6 +7,7 @@
 
 const recurrenceModel = window.RecurrenceModel;
 const taskModel = window.TaskModel;
+const taskRetention = window.TaskRetention;
 const widgetModel = window.WidgetModel;
 const draftStore = window.DraftStore;
 const aiProvider = window.AIProvider;
@@ -483,21 +484,95 @@ function renderParentOptions() {
   if (mains.some(task => task.id === selected)) els.parent.value = selected;
 }
 
+const retentionCleanupKey = "smart_completed_retention_cleanup";
+let retentionCleanupInFlight = false;
+
+function readRetentionCleanupOwners() {
+  const ids = loadJSON(retentionCleanupKey, []);
+  return Array.isArray(ids) ? ids.filter(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)) : [];
+}
+
+async function cleanupRetentionAttachments() {
+  if (retentionCleanupInFlight || taskNoteSavePending || !window.desktop?.reconcileTaskAttachments) return;
+  const owners = readRetentionCleanupOwners();
+  if (!owners.length) return;
+  const existing = new Map(taskModel.buildAttachmentReferences(tasks).map(entry => [entry.taskId, entry]));
+  const references = owners.map(taskId => existing.get(taskId) || { taskId, storageNames: [] });
+  retentionCleanupInFlight = true;
+  try {
+    await window.desktop.reconcileTaskAttachments(references);
+    saveJSON(retentionCleanupKey, readRetentionCleanupOwners().filter(id => !owners.includes(id)));
+  } catch {
+    showToast("任务已清理，附件清理将在稍后重试。", "warning");
+  } finally {
+    retentionCleanupInFlight = false;
+  }
+}
+
+function persistRetentionTasks(plan) {
+  if (plan.attachmentOwnerIds.length) {
+    saveJSON(retentionCleanupKey, [...new Set([...readRetentionCleanupOwners(), ...plan.attachmentOwnerIds])]);
+  }
+  saveJSON(STORAGE_KEYS.tasks, plan.tasks);
+  tasks = plan.tasks;
+  taskIndexDirty = true;
+  plan.removedIds.forEach(id => { delete collapsedMap[id]; });
+}
+
+function persistApprovedCleanup({ policy, taskIds, now }) {
+  const plan = taskRetention.planRetentionCleanup(tasks, policy, now, taskIds);
+  if (plan.removedIds.length) persistRetentionTasks(plan);
+}
+
+function recoverTaskRetention() {
+  return taskRetention.recoverRetentionChange(localStorage, persistApprovedCleanup);
+}
+
+function refreshAfterRetention() {
+  if (widgetPublishingReady) void publishTaskWidgetSnapshot();
+  renderParentOptions();
+  queueTaskRender();
+  void cleanupRetentionAttachments();
+}
+
 function pruneExpiredCompletedTasks(now = Date.now()) {
-  const nextTasks = taskModel.pruneCompletedTasks(tasks, now);
-  if (nextTasks.length === tasks.length) return false;
-  const retainedIds = new Set(nextTasks.map(task => task.id));
-  const removedIds = new Set(tasks.filter(task => !retainedIds.has(task.id)).map(task => task.id));
-  tasks = nextTasks.map(task => task.parentId && !retainedIds.has(task.parentId)
-    ? { ...task, parentId: null }
-    : task);
-  removedIds.forEach(id => {
-    delete collapsedMap[id];
-  });
-  saveTasks();
-  void cleanupTaskAttachmentDirectories([...removedIds]);
-  saveCollapsedMap();
-  return true;
+  if (taskNoteSavePending || retentionCleanupInFlight) return false;
+  try {
+    const recovered = recoverTaskRetention();
+    const plan = taskRetention.planRetentionCleanup(tasks, taskRetention.readRetentionPolicy(localStorage), now);
+    if (plan.removedIds.length) persistRetentionTasks(plan);
+    if (recovered || plan.removedIds.length) refreshAfterRetention();
+    else void cleanupRetentionAttachments();
+    return recovered || plan.removedIds.length > 0;
+  } catch {
+    showToast("无法完成已完成任务清理。请检查存储后重试。", "warning");
+    return false;
+  }
+}
+
+async function saveTaskRetentionPolicy(value) {
+  const policy = taskRetention.normalizeRetentionPolicy(value);
+  if (!policy) throw new Error("请选择有效的保留时长。");
+  if (taskNoteSavePending || retentionCleanupInFlight) throw new Error("正在处理附件，请稍后重试。");
+  if (recoverTaskRetention()) refreshAfterRetention();
+  let confirmed = null;
+  for (;;) {
+    const now = Date.now();
+    const { removedIds: taskIds } = taskRetention.planRetentionCleanup(tasks, policy, now);
+    if ((taskIds.length || policy.mode === "immediate") &&
+        (!confirmed || taskIds.some(id => !confirmed.has(id)))) {
+      const count = taskIds.length ? `将立即清理 ${taskIds.length} 条已完成任务及其无引用附件。` : "";
+      const future = policy.mode === "immediate" ? "之后完成的任务将立即清理。" : "";
+      const accepted = await confirmAction("更改任务保留时长", `${count}${future}已清理的任务无法撤销。`, "确认保存");
+      if (!accepted) return false;
+      confirmed = new Set(taskIds);
+      continue;
+    }
+    if (taskNoteSavePending || retentionCleanupInFlight) throw new Error("正在处理附件，请稍后重试。");
+    taskRetention.commitRetentionChange(localStorage, { policy, taskIds, now }, persistApprovedCleanup);
+    refreshAfterRetention();
+    return true;
+  }
 }
 
 async function cleanupTaskAttachmentDirectories(taskIds) {
@@ -1022,13 +1097,17 @@ function cancelTaskNoteEdit() {
 async function saveTaskNoteEdit() {
   const draft = taskNoteDraft;
   if (!draft) return;
+  if (retentionCleanupInFlight) {
+    setTaskNoteStatus("正在清理附件，请稍后再保存。", "warning");
+    return;
+  }
   draft.remarks = els.noteInput.value;
   setTaskNoteSaving(true);
   setTaskNoteStatus("正在保存…");
 
   let preparedTransaction = null;
   try {
-    const task = tasks.find(item => item.id === draft.taskId);
+    let task = tasks.find(item => item.id === draft.taskId);
     if (!task) throw new Error("任务已不存在");
     if (draft.originalAttachments.length + draft.pendingFiles.length > ATTACHMENT_LIMIT) {
       throw new Error(`任务原有附件与待添加附件合计不能超过 ${ATTACHMENT_LIMIT} 个`);
@@ -1070,6 +1149,8 @@ async function saveTaskNoteEdit() {
     const retainedAttachments = draft.originalAttachments
       .filter(attachment => !removedAttachmentIds.has(attachment.id));
 
+    task = tasks.find(item => item.id === draft.taskId);
+    if (!task) throw new Error("任务已不存在");
     const editResult = taskModel.applyTaskNoteEdit(task, {
       remarks: draft.remarks,
       attachments: [
@@ -1277,13 +1358,27 @@ function collectDescendantIds(taskId) {
 }
 
 function handleTaskCompletion(task, done) {
-  refreshTaskIndex();
-  const timestamp = Date.now();
-  const ids = task.parentId || !done ? [task.id] : [task.id, ...collectDescendantIds(task.id)];
-  ids.forEach(id => {
-    const target = taskIndex.byId.get(id);
-    if (target) taskModel.markTaskDone(target, done, timestamp);
-  });
+  const policy = taskRetention.readRetentionPolicy(localStorage);
+  const now = Date.now();
+  const ids = new Set(task.parentId || !done ? [task.id] : [task.id, ...collectDescendantIds(task.id)]);
+  if (done && policy.mode === "immediate" && (taskNoteSavePending || retentionCleanupInFlight)) {
+    throw new Error("正在处理附件，请稍后重试。");
+  }
+  const recovered = recoverTaskRetention();
+  if (recovered && !tasks.some(item => item.id === task.id)) {
+    refreshAfterRetention();
+    throw new Error("任务已清理。");
+  }
+  const next = tasks.map(item => ids.has(item.id) ? taskModel.markTaskDone({ ...item }, done, now) : item);
+  const effectivePolicy = taskRetention.readRetentionPolicy(localStorage);
+  if (done && effectivePolicy.mode === "immediate" && (taskNoteSavePending || retentionCleanupInFlight)) {
+    throw new Error("正在处理附件，请稍后重试。");
+  }
+  const plan = done && effectivePolicy.mode === "immediate"
+    ? taskRetention.planRetentionCleanup(next, effectivePolicy, now, ids)
+    : { tasks: next, removedIds: [], attachmentOwnerIds: [] };
+  persistRetentionTasks(plan);
+  refreshAfterRetention();
 }
 
 async function completeTaskWidgetAction(result) {
@@ -1309,30 +1404,18 @@ async function handleTaskWidgetAction(action) {
     return;
   }
 
-  const affectedIds = task.parentId ? [task.id] : [task.id, ...collectDescendantIds(task.id)];
-  const previousStates = new Map(affectedIds.map(id => {
-    const affected = taskIndex.byId.get(id);
-    return [id, affected ? { done: affected.done, completedAt: affected.completedAt } : null];
-  }));
   let result;
   try {
     handleTaskCompletion(task, true);
-    saveTasks();
     result = { requestId: action.requestId, ok: true, message: "" };
   } catch {
-    previousStates.forEach((state, id) => {
-      const affected = taskIndex.byId.get(id);
-      if (!affected || !state) return;
-      affected.done = state.done;
-      affected.completedAt = state.completedAt;
-    });
-    taskIndexDirty = true;
     result = {
       requestId: action.requestId,
       ok: false,
       message: "任务保存失败，请在主界面重试"
     };
   }
+
   queueTaskRender();
   renderParentOptions();
   await completeTaskWidgetAction(result);
@@ -1396,8 +1479,12 @@ els.list.addEventListener("click", async event => {
     enterSubtaskMode(task.id);
     queueTaskRender();
   } else if (action === "undo-complete") {
-    handleTaskCompletion(task, false);
-    saveTasks();
+    try {
+      handleTaskCompletion(task, false);
+    } catch (error) {
+      showToast(error.message || "任务保存失败。", "error");
+      return;
+    }
     queueTaskRender();
     renderParentOptions();
     showToast(`已撤销完成「${task.title}」`, "success");
@@ -1429,8 +1516,13 @@ els.list.addEventListener("change", event => {
   if (!task) return;
   const action = event.target.dataset.action;
   if (action === "toggle-complete") {
-    handleTaskCompletion(task, event.target.checked);
-    saveTasks();
+    try {
+      handleTaskCompletion(task, event.target.checked);
+    } catch (error) {
+      event.target.checked = task.done;
+      showToast(error.message || "任务保存失败。", "error");
+      return;
+    }
     queueTaskRender();
     if (event.target.checked) showToast(`完成「${task.title}」`, "success");
     renderParentOptions();
@@ -2116,6 +2208,8 @@ const settingsController = window.SettingsController.create({
     providerConfig = nextConfig;
     aiKey = nextConfig.apiKey;
   },
+  readRetentionPolicy: () => taskRetention.readRetentionPolicy(localStorage),
+  saveRetentionPolicy: saveTaskRetentionPolicy,
   notify: showToast
 });
 window.addEventListener("beforeunload", () => settingsController.dispose());
@@ -2202,6 +2296,11 @@ function init() {
   renderInitialVersion();
   initializeTaskWidgetVisibility();
   applyAICollapseState();
+  try {
+    recoverTaskRetention();
+  } catch {
+    showToast("任务保留设置恢复失败，请检查存储后重试。", "warning");
+  }
   applyRecurringTaskRollovers(Date.now(), { publishWidget: false });
   pruneExpiredCompletedTasks();
   saveTasks({ publishWidget: false });

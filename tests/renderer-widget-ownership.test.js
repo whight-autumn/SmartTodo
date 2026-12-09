@@ -23,9 +23,18 @@ test("widget completion is allowlisted and rolls back on persistence failure", (
   assert.match(appSource, /async function handleTaskWidgetAction\(action\)/);
   assert.match(appSource, /action\.type !== "toggle-complete"/);
   assert.match(appSource, /task\.done/);
-  assert.match(appSource, /previousStates/);
+  assert.match(appSource, /handleTaskCompletion\(task, true\)/);
+  assert.match(appSource, /persistRetentionTasks\(plan\)/);
   assert.match(appSource, /任务保存失败，请在主界面重试/);
   assert.match(appSource, /completeTaskWidgetAction/);
+});
+
+test("retention preferences are available from the storage tab", () => {
+  assert.match(htmlSource, /id="retention-mode"/);
+  for (const mode of ["immediate", "day", "week", "month", "custom"]) {
+    assert.match(htmlSource, new RegExp(`value="${mode}"`));
+  }
+  assert.match(htmlSource, /id="retention-days"[^>]+min="1"[^>]+max="3650"/);
 });
 
 test("theme and persisted brightness changes republish appearance", () => {

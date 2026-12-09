@@ -423,6 +423,9 @@ dialog::backdrop { background: rgba(17, 24, 21, .48); }
 .settings-switch input:disabled { cursor: not-allowed; }
 .settings-switch input:disabled + .settings-switch__track { opacity: .52; }
 .settings-storage-ledger { margin: 0; }
+.retention-settings { gap: 10px; margin-block-end: 20px; }
+.retention-settings .hint, .retention-settings .settings-status { margin: 0; }
+.retention-actions .settings-status:empty { display: none; }
 .settings-storage-entry { padding-block: 18px; border-top: 1px solid var(--line); }
 .settings-storage-entry dt { margin-bottom: 8px; color: var(--text-secondary); font-size: .82rem; font-weight: 600; }
 .settings-storage-entry dd { margin-left: 0; }

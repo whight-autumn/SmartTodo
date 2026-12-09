@@ -259,8 +259,29 @@
           <section id="settings-panel-storage" class="settings-panel" role="tabpanel" data-settings-section="storage" aria-labelledby="settings-tab-storage" tabindex="0" hidden>
             <header class="settings-panel__head">
               <h4>数据存储</h4>
-              <p>查看本地数据位置，或迁移到新的文件夹。</p>
+              <p>管理已完成任务的保留时间和本地数据目录。</p>
             </header>
+            <div class="settings-fields retention-settings">
+              <label class="settings-field" for="retention-mode">
+                <span class="field-label">已完成任务保留时长</span>
+                <select id="retention-mode" class="input" aria-describedby="retention-hint">
+                  <option value="immediate">完成即删</option>
+                  <option value="day">1 天</option>
+                  <option value="week">1 周</option>
+                  <option value="month" selected>1 月</option>
+                  <option value="custom">自定义时长（天）</option>
+                </select>
+              </label>
+              <label id="retention-custom" class="settings-field" for="retention-days" hidden>
+                <span class="field-label">保留天数</span>
+                <input id="retention-days" class="input" type="number" min="1" max="3650" step="1" inputmode="numeric">
+              </label>
+              <p id="retention-hint" class="hint">从任务完成时开始计算，1 月按 30 天计。</p>
+              <div class="settings-panel__actions settings-panel__actions--inline retention-actions">
+                <p id="retention-status" class="settings-status" role="status"></p>
+                <button id="retention-save" class="btn btn-secondary" type="button">保存保留时长</button>
+              </div>
+            </div>
             <dl class="settings-storage-ledger">
               <div class="settings-storage-entry">
                 <dt>当前数据目录</dt>
@@ -305,6 +326,7 @@
 
   <script src="recurrence-model.js"></script>
   <script src="task-model.js"></script>
+  <script src="task-retention.js"></script>
   <script src="widget-model.js"></script>
   <script src="draft-store.js"></script>
   <script src="ai-provider.js"></script>

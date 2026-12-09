@@ -42,7 +42,9 @@
     return {
       tasks: next,
       removedIds: [...removedIds],
-      attachmentOwnerIds: taskModel.buildAttachmentReferences(removed).map(reference => reference.taskId)
+      attachmentOwnerIds: taskModel.buildAttachmentReferences(removed)
+        .filter(reference => reference.storageNames.length)
+        .map(reference => reference.taskId)
     };
   }
 

@@ -26,7 +26,8 @@
   const displayPath = value => typeof value === "string" && value.length <= 4096 && !value.includes("\0") &&
     (/^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]+\\[^\\]+/.test(value) || value.startsWith("/")) ? value : null;
 
-  function create({ document, desktop, aiProvider, motion, readAIConfig, writeAIConfig, notify }) {
+  function create({ document, desktop, aiProvider, motion, readAIConfig, writeAIConfig,
+    readRetentionPolicy, saveRetentionPolicy, notify }) {
     const byId = id => document.getElementById(id);
     const modal = byId("settings-modal");
     const nav = modal.querySelector('[role="tablist"]');
@@ -38,6 +39,9 @@
     const saveButton = byId("save-key-btn");
     const keyInput = byId("api-key-input");
     const visibilityButton = byId("toggle-api-key-btn");
+    const retentionMode = byId("retention-mode");
+    const retentionDays = byId("retention-days");
+    const retentionSave = byId("retention-save");
     const cleanups = [];
     let disposed = false;
     let lastSection = "general";
@@ -141,6 +145,13 @@
       if (!modal.open) {
         previousFocus = trigger || document.activeElement;
         maskKey(false);
+        if (readRetentionPolicy && retentionMode) {
+          const policy = readRetentionPolicy();
+          retentionMode.value = policy.mode;
+          retentionDays.value = policy.days ?? "";
+          byId("retention-custom").hidden = policy.mode !== "custom";
+          status("retention-status", "");
+        }
         modal.showModal();
         motion?.animateDialog?.(modal.querySelector(".dialog-sheet"));
       }
@@ -340,6 +351,37 @@
     listen(saveButton, "click", () => { void saveAI(); });
     listen(chooseButton, "click", () => { void chooseDirectory(); });
     listen(migrateButton, "click", () => { void migrateData(); });
+    if (retentionMode && saveRetentionPolicy) {
+      listen(retentionMode, "change", () => {
+        byId("retention-custom").hidden = retentionMode.value !== "custom";
+        status("retention-status", "");
+      });
+      listen(retentionSave, "click", async () => {
+        const mode = retentionMode.value;
+        const days = retentionDays.valueAsNumber;
+        if (mode === "custom" && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+          status("retention-status", "请输入 1 至 3650 之间的整数天。", "error");
+          retentionDays.focus();
+          return;
+        }
+        retentionSave.disabled = retentionMode.disabled = retentionDays.disabled = true;
+        try {
+          if (await saveRetentionPolicy(mode === "custom" ? { mode, days } : { mode })) {
+            status("retention-status", "保留时长已更新。", "success");
+          } else {
+            const policy = readRetentionPolicy();
+            retentionMode.value = policy.mode;
+            retentionDays.value = policy.days ?? "";
+            byId("retention-custom").hidden = policy.mode !== "custom";
+            status("retention-status", "已取消。");
+          }
+        } catch (error) {
+          status("retention-status", error.message || "无法保存保留时长，请重试。", "error");
+        } finally {
+          retentionSave.disabled = retentionMode.disabled = retentionDays.disabled = false;
+        }
+      });
+    }
     const media = document.defaultView?.matchMedia?.("(min-width: 640px)");
     const orient = () => nav.setAttribute("aria-orientation", media && !media.matches ? "horizontal" : "vertical");
     if (media) listen(media, "change", orient);
