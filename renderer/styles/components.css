@@ -209,7 +209,7 @@
 .filter-btn.active .filter-count { background: rgba(255, 255, 255, .1); }
 .attention-filter:not(.active) .filter-count { color: var(--danger); }
 
-.task-list { display: grid; gap: 8px; min-width: 0; padding: 2px 2px 2px 0; }
+.task-list { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 2px 2px 2px 0; }
 .task-row {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;

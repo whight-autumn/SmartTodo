@@ -72,7 +72,7 @@ async function verifySettingsLayout(window, viewport, theme) {
       tab.click(); body.scrollTop = 0; await settle();
       const panel = byId(tab.getAttribute("aria-controls"));
       if (tab.dataset.settingsSection === "storage") { byId("choose-data-directory-btn").click(); await settle(); }
-      const controls = [...panel.querySelectorAll('button,input,select')];
+      const controls = [...panel.querySelectorAll('button,input,select')].filter(control => control.getClientRects().length);
       const reached = [];
       let overlap = false;
       for (const control of controls) {
@@ -175,6 +175,21 @@ app.whenReady().then(async () => {
 
   try {
     await window.loadFile(path.join(projectRoot, "renderer", "index.html"));
+    const sparseRows = await window.webContents.executeJavaScript(`(() => {
+      const list = document.getElementById("task-list");
+      const original = [...list.childNodes];
+      const sample = document.createElement("li");
+      sample.className = "task-row";
+      sample.textContent = "普通任务";
+      const heights = [1, 2, 8].map(count => {
+        list.replaceChildren(...Array.from({ length: count }, () => sample.cloneNode(true)));
+        return list.firstElementChild.getBoundingClientRect().height;
+      });
+      list.replaceChildren(...original);
+      return heights;
+    })()`);
+    assert.ok(Math.max(...sparseRows) - Math.min(...sparseRows) <= 1,
+      `row height depends on item count: ${sparseRows}`);
     window.webContents.debugger.attach("1.3");
     await window.webContents.debugger.sendCommand("Page.enable");
     await window.webContents.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: settingsBridgeScript });
