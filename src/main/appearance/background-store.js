@@ -33,7 +33,6 @@ function fileMatches(header, format) {
   const { signature, offset = 0, secondary } = format;
   const first = Buffer.from(signature, "hex");
   return header.subarray(offset, offset + first.length).equals(first) &&
-    (!secondary || header.subarray(0, 4).equals(Buffer.from(signature, "hex"))) &&
     (!secondary || header.subarray(8, 12).equals(Buffer.from(secondary, "hex")));
 }
 
@@ -71,6 +70,10 @@ function createBackgroundStore({ runtimePath }) {
   const mediaPath = id => path.join(root, id + ".media");
 
   async function drop(file) {
+    if (pauses) {
+      deferred.add(file);
+      return;
+    }
     try {
       await ensureRoot();
       const stat = await fs.lstat(file);

@@ -2,7 +2,7 @@
    SmartTodo · 桌面版主进程
    ========================================================== */
 
-const { app, BrowserWindow, Notification, Tray, Menu, ipcMain, nativeImage, screen, shell, dialog, session } = require("electron");
+const { app, BrowserWindow, Notification, Tray, Menu, ipcMain, nativeImage, screen, shell, dialog, session, protocol } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const {
@@ -18,6 +18,13 @@ const WidgetModel = require("./renderer/widget-model.js");
 const { createWidgetController } = require("./src/main/widget/widget-controller.js");
 const { registerWidgetIpc } = require("./src/main/widget/widget-ipc.js");
 const { registerAppSettingsIpc } = require("./src/main/settings/app-settings-ipc.js");
+const { createBackgroundStore } = require("./src/main/appearance/background-store.js");
+const { createBackgroundProtocolHandler } = require("./src/main/appearance/background-protocol.js");
+const { registerBackgroundIpc } = require("./src/main/appearance/background-ipc.js");
+
+protocol.registerSchemesAsPrivileged([{
+  scheme: "smarttodo-background", privileges: { standard: true, secure: true, stream: true }
+}]);
 
 // Chromium's accelerated native date/time editor can leave some Windows GPU
 // combinations on a black compositor frame after segment text is selected.
@@ -59,6 +66,7 @@ try {
   return;
 }
 app.setPath("userData", runtimePath);
+const backgroundStore = createBackgroundStore({ runtimePath });
 const taskAttachmentStore = createTaskAttachmentStore({
   rootPath: buildTaskAttachmentPath(runtimePath)
 });
@@ -73,6 +81,7 @@ let tray = null;
 let widgetController = null;
 let widgetIpcRegistration = null;
 let settingsIpcRegistration = null;
+let backgroundIpcRegistration = null;
 let isQuitting = false;
 const APP_VERSION = app.getVersion();
 const startHidden = process.argv.includes("--hidden");
@@ -135,6 +144,11 @@ function createMainWindow() {
       mainWindow.webContents.send("window-shown");
     }
   });
+  const owner = mainWindow;
+  const sendBackgroundVisibility = () => {
+    if (!owner.isDestroyed()) owner.webContents.send("background:visibility", owner.isVisible() && !owner.isMinimized());
+  };
+  for (const event of ["show", "hide", "minimize", "restore"]) owner.on(event, sendBackgroundVisibility);
 }
 
 function migrateLegacyUserData() {
@@ -237,6 +251,10 @@ ipcMain.handle("window:set-theme", (event, payload) => {
 
 /* ---------- 应用生命周期 ---------- */
 app.whenReady().then(() => {
+  protocol.handle("smarttodo-background", createBackgroundProtocolHandler(backgroundStore));
+  backgroundIpcRegistration = registerBackgroundIpc({
+    ipcMain, dialog, store: backgroundStore, getMainWindow: () => mainWindow
+  });
   widgetController = createWidgetController({
     BrowserWindow,
     screen,
@@ -272,8 +290,15 @@ app.whenReady().then(() => {
     homePath: app.getPath("home"),
     appPath: app.getAppPath(),
     async flushBeforeRelaunch() {
-      session.defaultSession.flushStorageData();
-      widgetController.flushOrThrow();
+      const resumeBackgroundWrites = await backgroundStore.suspendWrites();
+      try {
+        session.defaultSession.flushStorageData();
+        widgetController.flushOrThrow();
+        return resumeBackgroundWrites;
+      } catch (error) {
+        resumeBackgroundWrites();
+        throw error;
+      }
     }
   });
   createMainWindow();
@@ -301,6 +326,7 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   isQuitting = true;
   settingsIpcRegistration?.dispose();
+  backgroundIpcRegistration?.dispose();
   widgetIpcRegistration?.dispose();
   widgetController?.flush();
   widgetController?.dispose();

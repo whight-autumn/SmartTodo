@@ -75,6 +75,7 @@ function runMain({ custom = false, pending = false, failure = false, hidden = fa
   }
   const electron = {
     app, BrowserWindow, screen: {}, shell: {}, Notification,
+    protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     ipcMain: { handle(name, handler) { handlers.set(name, handler); }, removeHandler(name) { handlers.delete(name); } },
     session: { defaultSession: new Proxy({
       // Electron 31's DOMStorage persistence API is synchronous and returns void.
@@ -96,6 +97,9 @@ function runMain({ custom = false, pending = false, failure = false, hidden = fa
   };
   const overrides = {
     electron,
+    "./src/main/appearance/background-store.js": require("../src/main/appearance/background-store.js"),
+    "./src/main/appearance/background-protocol.js": require("../src/main/appearance/background-protocol.js"),
+    "./src/main/appearance/background-ipc.js": require("../src/main/appearance/background-ipc.js"),
     "./src/main/paths/main-paths.js": {
       buildManagedUserDataPath, buildTaskAttachmentPath,
       resolveRuntimeDataPath: performPendingMigration,

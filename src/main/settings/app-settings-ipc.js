@@ -121,12 +121,17 @@ function registerAppSettingsIpc({ ipcMain, dialog, app, getMainWindow, getRuntim
     // Migration is initiated from the visible settings window; always return
     // visibly so the user can see the success or recovery result after restart.
     const launchSpec = resolveAppLaunchSpec({ app, ...launchOptions, hidden: false });
-    await flushBeforeRelaunch();
-    requireMainSender(event);
-    queueMigration({ appDataPath, sourcePath: getRuntimePath(), targetPath: selection.path, homePath, appPath });
-    app.relaunch(launchSpec);
-    app.quit();
-    return { queued: true };
+    const resumeBackgroundWrites = await flushBeforeRelaunch();
+    try {
+      requireMainSender(event);
+      queueMigration({ appDataPath, sourcePath: getRuntimePath(), targetPath: selection.path, homePath, appPath });
+      app.relaunch(launchSpec);
+      app.quit();
+      return { queued: true };
+    } catch (error) {
+      resumeBackgroundWrites?.();
+      throw error;
+    }
   });
 
   handle("settings:consume-migration-result", "MIGRATION_RESULT_FAILED", null, () => consumeMigrationResult({ appDataPath }));
