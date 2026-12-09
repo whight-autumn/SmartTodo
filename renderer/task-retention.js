@@ -12,6 +12,7 @@
   function normalizeRetentionPolicy(value) {
     if (!value || typeof value !== "object") return null;
     const { mode, days } = value;
+    if (typeof mode !== "string") return null;
     if (Object.hasOwn(DAYS, mode)) return { mode };
     if (mode === "custom" && Number.isInteger(days) && days >= 1 && days <= 3650) return { mode, days };
     return null;
@@ -57,10 +58,17 @@
     return { policy, taskIds: value.taskIds, now: value.now };
   }
 
-  function recoverRetentionChange(storage, persistApprovedCleanup) {
+  function recoverRetentionChange(storage, persistApprovedCleanup, onInvalid) {
     const raw = storage.getItem(PENDING_KEY);
     if (raw === null) return false;
-    const change = validateChange(JSON.parse(raw));
+    let change;
+    try {
+      change = validateChange(JSON.parse(raw));
+    } catch {
+      storage.removeItem(PENDING_KEY);
+      onInvalid?.();
+      return false;
+    }
     persistApprovedCleanup(change);
     storage.setItem(POLICY_KEY, JSON.stringify(change.policy));
     storage.removeItem(PENDING_KEY);

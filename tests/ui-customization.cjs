@@ -64,6 +64,7 @@ app.whenReady().then(async () => {
     reconciled.push(entries);
     return [];
   });
+  ipcMain.handle("task-attachment:get-url", () => "");
   try {
     await main.loadFile(path.join(project, "renderer/index.html"));
     await widget.loadFile(path.join(project, "renderer/widget.html"));
@@ -71,8 +72,11 @@ app.whenReady().then(async () => {
       const sample = (id, days) => ({
         id, title: id, done: days !== null, completedAt: days === null ? null : Date.now() - days * 86_400_000
       });
+      const attachment = { id: "shared", name: "shared.txt", storageName: "shared.txt", size: 12, addedAt: Date.now() };
       localStorage.setItem("smart_tasks", JSON.stringify([
-        sample("within-month", 20), sample("past-month", 31), sample("main-task", null), sample("widget-task", null)
+        { ...sample("within-month", 20), attachments: [attachment] }, sample("past-month", 31),
+        { ...sample("main-task", null), attachments: [{ ...attachment, sourceTaskId: "within-month" }] },
+        sample("widget-task", null)
       ]));
     });
     const reloaded = new Promise(resolve => main.webContents.once("did-finish-load", resolve));
@@ -118,6 +122,9 @@ app.whenReady().then(async () => {
       if (JSON.parse(localStorage.getItem("smart_completed_retention"))?.mode !== "immediate") {
         throw new Error(document.getElementById("retention-status").textContent);
       }
+      for (let i = 0; i < 100 && JSON.parse(localStorage.getItem("smart_completed_retention_cleanup") || "[]").length; i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
       document.getElementById("settings-modal").close();
       const row = document.querySelector('li[data-id="main-task"] [data-action="toggle-complete"]');
       row.click();
@@ -127,7 +134,10 @@ app.whenReady().then(async () => {
     const widgetResult = await evaluate(widget, async () => window.taskWidget.toggleTask("widget-task"));
     assert.equal(widgetResult.ok, true);
     assert.deepEqual(await evaluate(main, () => JSON.parse(localStorage.getItem("smart_tasks"))), []);
-    console.log("PASS customization: task defaults, cancel, main and widget completion");
+    const sharedRequests = reconciled.flat().filter(entry => entry.taskId === "within-month");
+    assert.ok(sharedRequests.some(entry => entry.storageNames.includes("shared.txt")));
+    assert.deepEqual(sharedRequests.at(-1)?.storageNames, []);
+    console.log("PASS customization: task defaults, cancel, shared attachments, main and widget completion");
     await evaluate(main, () => {
       for (const title of ["整理今日待办", "核对项目进度"]) {
         document.getElementById("task-title").value = title;
@@ -203,6 +213,21 @@ app.whenReady().then(async () => {
     await evaluate(main, () => document.getElementById("theme-toggle").click());
     await capture(main, "appearance-dark.png");
     await showAppearance();
+    const invalid = path.join(testProfile, "broken-image.png");
+    fs.writeFileSync(invalid, Buffer.from("89504e470d0a1a0a", "hex"));
+    selectedMedia = invalid;
+    assert.equal(await evaluate(main, async () => {
+      const button = document.getElementById("background-choose");
+      for (let i = 0; i < 100 && button.disabled; i++) await new Promise(resolve => setTimeout(resolve, 20));
+      button.click();
+      const status = document.getElementById("background-status");
+      for (let i = 0; i < 100 && status.dataset.type !== "error"; i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return status.textContent.includes("无法读取此媒体");
+    }), true, "undecodable media reports an error");
+    assert.equal((await backgroundStore.read()).type, "image/png");
+    assert.equal(await waitBackground(), true);
 
     const sampleVideo = async type => main.webContents.executeJavaScript(`(async () => {
       const type = ${JSON.stringify(type)};
@@ -244,6 +269,21 @@ app.whenReady().then(async () => {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal((await backgroundStore.read()).type, "video/webm");
+    await evaluate(main, () => document.getElementById("settings-modal").close());
+    await main.webContents.debugger.attach("1.3");
+    await main.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }]
+    });
+    assert.equal(await evaluate(main, async () => {
+      for (let i = 0; i < 100; i++) {
+        const media = document.querySelector("#app-background video");
+        if (media?.paused && media.readyState >= 2 && media.currentTime < 0.05) return true;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return false;
+    }), true, "reduced motion holds the video at its first frame");
+    main.webContents.debugger.detach();
+    await showAppearance();
     const mp4 = await sampleVideo("video/mp4;codecs=avc1.42001f");
     if (mp4?.length) {
       selectedMedia = path.join(testProfile, "test-video.mp4");

@@ -1,6 +1,6 @@
 # PROJECT_TREE — SmartTodo
 
-最后更新: 2026-10-16 | 对应版本: v1.5.0 | 遵循宪章: EC v1.4.0 | 维护者: Agent + 使用者
+最后更新: 2026-12-09 | 对应版本: v1.5.0 本地待验收源码 | 遵循宪章: EC v1.4.0 | 维护者: Agent + 使用者
 
 ## 1. 目录骨架
 
@@ -16,6 +16,7 @@ SmartTodo/
 │  │  ├─ startup/                  # 启动命令与 OS 自启动
 │  │  ├─ settings/                 # 设置 IPC 能力边界
 │  │  ├─ attachments/              # 附件存储事务与 IPC
+│  │  ├─ appearance/               # 背景媒体、固定 IPC 与资源协议
 │  │  └─ widget/                   # 任务笺窗口、状态与 IPC
 │  └─ preload/                     # 两个最小 contextBridge
 ├─ renderer/                       # 主界面、任务笺及纯业务模型
@@ -49,6 +50,8 @@ SmartTodo/
 | 启动层 | 解析持久启动命令并读写 OS 自启动状态 | `src/main/startup/*.js` | `resolveAppLaunchSpec()`、`readAutoStartState()`、`writeAutoStartState()` |
 | 设置边界 | 只允许主窗口通过固定通道操作设置和迁移凭证 | `src/main/settings/app-settings-ipc.js` | `registerAppSettingsIpc()` |
 | 附件层 | 管理附件文件身份、限额和单调事务，封装打开边界 | `src/main/attachments/*.js` | `createTaskAttachmentStore()`、`registerTaskAttachmentIpc()` |
+| 背景媒体 | 主进程受管存储与主框架凭证，主窗口预览并应用 | `src/main/appearance/*.js`、`renderer/background-controller.js` | `background:* IPC`、`smarttodo-background://media/<UUID>` |
+| 任务保留 | 计算到期集合、保存策略与恢复已确认清理 | `renderer/task-retention.js`、`renderer/app.js` | `planRetentionCleanup()`、`recoverRetentionChange()` |
 | 任务笺主进程层 | 管理独立窗口位置/可见性，并在双窗口间转发白名单快照和动作 | `src/main/widget/*.js` | `createWidgetController()`、`registerWidgetIpc()`、`clampWidgetBounds()` |
 | 隔离桥接 | 将固定最小能力暴露为 renderer 全局对象 | `src/preload/*.js` | `window.desktop`、`window.taskWidget` |
 | 主渲染器 | 作为任务数据唯一写入者，编排任务、周期、提醒、附件、AI 和界面状态 | `renderer/app.js`、`renderer/settings-controller.js` | DOM 事件、localStorage、固定 preload API |
@@ -78,6 +81,9 @@ main.js
 | 周期刷新 | `renderer/app.js` → `RecurrenceModel` / `TaskModel` → localStorage → 任务笺快照/本地通知 | 启动、04:00 边界或任务变化 | 无效周期降级为一次性；历史任务字段保持兼容 |
 
 ## 4. 信息流 / 数据流
+
+- 保留策略由数据存储页写入 `smart_completed_retention`，短策略确认通过待恢复记录将批准的任务 ID 与策略绑定。主窗口更新 `smart_tasks` 后按最新引用清理附件，再同步任务笺。
+- 媒体由原生文件选择器进入 `appearance-media/`，渲染器经专用协议解码并调整预览。应用时原子更新 `appearance-media/current.json`，重启后重新载入，运行数据迁移复制整个子目录。
 
 | 数据 | 来源 | 经过模块 | 落点（文件/DB/API） | 格式/编码 | 更新频率 |
 |---|---|---|---|---|---|
@@ -112,6 +118,8 @@ localStorage 当前关键键：`smart_tasks`、`deepseek_api_key`、`deepseek_ch
 | 主题 | `dark` | 深浅主题 | 否 | `renderer/app.js` |
 | 亮度 | 100% | 界面亮度约束为 75%–125% | 否 | `renderer/ui-appearance.js` |
 | 默认运行目录 | `%APPDATA%\SmartTodo\运行数据` | Electron userData 与附件根 | 自动生成 | `src/main/paths/main-paths.js` |
+| 已完成任务保留 | 30 天 | 选择完成即删、1/7/30 天或自定义 1–3650 天 | 否 | `renderer/task-retention.js` |
+| 背景模糊、透明度 | 12 px、35% | 主窗口和预览的媒体效果 | 否 | `src/main/appearance/background-store.js` |
 
 项目不使用 `.env` 作为运行前提；API Key 位于用户本机 Chromium localStorage，遮蔽不等于加密。
 
@@ -139,6 +147,8 @@ localStorage 当前关键键：`smart_tasks`、`deepseek_api_key`、`deepseek_ch
 | TD-5 | Windows 发布包未商业签名 | 首次运行可能触发 SmartScreen | 发布页提供 SHA-256，用户手动核验 | 如引入签名服务需另走 L1 与成本确认 | 发布说明 |
 
 ## 9. 二次开发入口
+
+- 修改保留策略从 `renderer/task-retention.js` 与数据存储设置接入。修改背景选项从 `renderer/background-controller.js` 和 `src/main/appearance/` 接入。专项回归由 `tests/ui-customization.cjs` 覆盖。
 
 最常改的 3 个文件：`renderer/app.js`（任务与界面编排）、`renderer/settings-controller.js`（设置交互）、`main.js`（仅主进程装配）。修改前先确认是否能落在对应纯模型或 `src/main/` 职责模块，避免继续扩大入口文件。
 

@@ -19,6 +19,7 @@
     let open = false;
     let visible = !document.hidden;
     let previewReady = false;
+    let configurationWarning = "";
     let busy = supported;
     let revision = 0;
 
@@ -113,7 +114,7 @@
       chooseButton.disabled = !supported || busy;
       blur.disabled = transparency.disabled = busy || !draft || !previewReady;
       applyButton.disabled = busy || !draft || !previewReady;
-      restoreButton.disabled = busy || !current;
+      restoreButton.disabled = busy || (!current && !configurationWarning);
       blur.value = values.blur;
       transparency.value = values.transparency;
       byId("background-blur-value").value = values.blur + " px";
@@ -145,14 +146,16 @@
       if (!media) document.body.classList.remove("has-app-background");
       try {
         const item = await renderMedia(main, media);
-        if (current !== media) return;
+        if (current !== media) return false;
         document.body.classList.toggle("has-app-background", Boolean(item));
       } catch (error) {
-        if (current !== media) return;
+        if (current !== media) return false;
         document.body.classList.remove("has-app-background");
         status(error.message, "error");
+        return false;
       }
       trackPlayback();
+      return true;
     }
 
     function valueOrThrow(result) {
@@ -202,7 +205,11 @@
         });
         const { media } = valueOrThrow(result);
         selectionId = null;
-        await displayActive(media);
+        configurationWarning = "";
+        if (!await displayActive(media)) {
+          status("设置已保存，但主窗口无法显示此媒体。请重新选择或恢复默认。", "error");
+          return;
+        }
         if (activePanel) await displayPreview(media);
         status(restore ? "已恢复主题背景。" : "背景已应用。", "success");
         notify?.(restore ? "已恢复主题背景" : "背景已应用", "success");
@@ -251,6 +258,8 @@
       desktop.onBackgroundVisibility?.(value => { visible = value === true; trackPlayback(); });
       void desktop.getBackground().then(valueOrThrow).then(async result => {
         if (typeof result.visible === "boolean") visible = result.visible;
+        configurationWarning = result.warning || "";
+        if (configurationWarning) status(configurationWarning, "error");
         await displayActive(result.media);
         if (activePanel && !draft) await displayPreview(current);
       }).catch(error => status(error.message, "error")).finally(() => {

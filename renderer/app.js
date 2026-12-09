@@ -525,7 +525,9 @@ function persistApprovedCleanup({ policy, taskIds, now }) {
 }
 
 function recoverTaskRetention() {
-  return taskRetention.recoverRetentionChange(localStorage, persistApprovedCleanup);
+  return taskRetention.recoverRetentionChange(localStorage, persistApprovedCleanup, () => {
+    showToast("一条损坏的保留设置更新已跳过，仍使用已生效的设置。", "warning");
+  });
 }
 
 function refreshAfterRetention() {

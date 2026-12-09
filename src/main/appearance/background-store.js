@@ -42,6 +42,7 @@ function createBackgroundStore({ runtimePath }) {
   const staged = new Map();
   const deferred = new Set();
   let active;
+  let warning = "";
   let queue = Promise.resolve();
   let pauses = 0;
 
@@ -97,15 +98,23 @@ function createBackgroundStore({ runtimePath }) {
     try {
       const stat = await fs.lstat(preferences);
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16_384) throw new Error("背景配置不可读");
-      const record = JSON.parse(await fs.readFile(preferences, "utf8"));
-      if (record.version !== 1) throw new Error("背景配置版本无效");
-      if (record.media === null) active = null;
-      else {
-        const { mediaId, name, type } = record.media;
-        if (!MEDIA_ID.test(mediaId) || typeof name !== "string" || name.length > 255 || !TYPES.has(type)) {
-          throw new Error("背景配置无效");
+      const raw = await fs.readFile(preferences, "utf8");
+      try {
+        const record = JSON.parse(raw);
+        if (record.version !== 1) throw new Error("背景配置版本无效");
+        if (record.media === null) active = null;
+        else {
+          const { mediaId, name, type } = record.media;
+          if (typeof mediaId !== "string" || !MEDIA_ID.test(mediaId) ||
+              typeof name !== "string" || name.length > 255 || !TYPES.has(type)) {
+            throw new Error("背景配置无效");
+          }
+          active = { mediaId, name, type, ...validateEffects(record.media) };
         }
-        active = { mediaId, name, type, ...validateEffects(record.media) };
+      } catch {
+        active = null;
+        warning = "原背景配置已损坏。请重新选择媒体或恢复默认背景。";
+        return active;
       }
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
@@ -139,6 +148,7 @@ function createBackgroundStore({ runtimePath }) {
     }
     const previous = active;
     active = media;
+    warning = "";
     if (previous && previous.mediaId !== media?.mediaId) await drop(mediaPath(previous.mediaId));
     for (const file of [...deferred]) {
       if (file !== mediaPath(media?.mediaId)) await drop(file);
@@ -147,7 +157,7 @@ function createBackgroundStore({ runtimePath }) {
   }
 
   async function resolveRecord(mediaId) {
-    if (!MEDIA_ID.test(mediaId)) return null;
+    if (typeof mediaId !== "string" || !MEDIA_ID.test(mediaId)) return null;
     await readActive();
     const record = active?.mediaId === mediaId ? active : staged.get(mediaId);
     if (!record) return null;
@@ -209,6 +219,7 @@ function createBackgroundStore({ runtimePath }) {
 
   return {
     read: () => run(readActive),
+    getWarning: () => warning,
     stage,
     apply({ mediaId, blur, transparency }) {
       return run(async () => {

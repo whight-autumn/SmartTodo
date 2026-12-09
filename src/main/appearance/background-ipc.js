@@ -57,6 +57,7 @@ function registerBackgroundIpc({ ipcMain, dialog, getMainWindow, store, now = Da
 
   handle("get", async ({ window }) => ({
     media: present(await store.read()),
+    warning: store.getWarning?.() || "",
     visible: window.isVisible() && !window.isMinimized()
   }));
   handle("choose", async ({ event, window }) => {

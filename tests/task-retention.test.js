@@ -16,6 +16,24 @@ test("validates each preset and custom range", () => {
   }
 });
 
+test("malformed persisted mode arrays cannot activate immediate deletion", () => {
+  const storage = { getItem: () => JSON.stringify({ mode: ["immediate"] }) };
+  assert.deepEqual(retention.readRetentionPolicy(storage), { mode: "month" });
+  const records = [
+    JSON.stringify({ policy: { mode: ["immediate"] }, taskIds: ["a"], now: day }),
+    "{truncated"
+  ];
+  for (const record of records) {
+    let removed = false;
+    let warned = false;
+    assert.equal(retention.recoverRetentionChange({
+      getItem: () => record,
+      removeItem() { removed = true; }
+    }, () => assert.fail("must not replay malformed records"), () => { warned = true; }), false);
+    assert.ok(removed && warned);
+  }
+});
+
 test("a confirmed cleanup removes only approved eligible tasks and promotes children", () => {
   const tasks = [
     { id: "a", done: true, completedAt: day },

@@ -86,6 +86,7 @@ app.whenReady().then(async () => {
     mainWindow.webContents.on("console-message", (_event, level, message, line, source) => {
       if (level >= 2) console.error("main renderer:", message, line, source);
     });
+    ipcMain.handle("background:get", () => ({ ok: true, media: null, visible: true }));
     ipcMain.handle("window:set-theme", (event, payload) => {
       assert.equal(event.sender, mainWindow.webContents);
       assert.deepEqual(Object.keys(payload), ["theme"]);
