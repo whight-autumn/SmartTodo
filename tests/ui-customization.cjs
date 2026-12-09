@@ -55,7 +55,7 @@ app.whenReady().then(async () => {
     ipcMain, getMainWindow: () => main, store: backgroundStore,
     dialog: { async showOpenDialog() { return { canceled: false, filePaths: [selectedMedia] }; } }
   });
-  ipcMain.handle("get-app-version", () => "1.5.0");
+  ipcMain.handle("get-app-version", () => "1.6.0");
   ipcMain.handle("window:set-theme", () => true);
   ipcMain.handle("settings:consume-migration-result", () => null);
   ipcMain.handle("settings:get", () => ({ autoStart: { available: false }, dataPath: testProfile }));

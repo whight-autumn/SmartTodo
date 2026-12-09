@@ -1,6 +1,6 @@
 # PROJECT_TREE — SmartTodo
 
-最后更新: 2026-12-09 | 对应版本: v1.5.0 本地待验收源码 | 遵循宪章: EC v1.4.0 | 维护者: Agent + 使用者
+最后更新: 2026-12-09 | 对应版本: v1.6.0 | 遵循宪章: EC v1.4.0 | 维护者: Agent + 使用者
 
 ## 1. 目录骨架
 
@@ -113,7 +113,7 @@ localStorage 当前关键键：`smart_tasks`、`deepseek_api_key`、`deepseek_ch
 | 名称 | 默认值 | 作用 | 必填 | 所属文件 |
 |---|---|---|---|---|
 | `PORTABLE_EXECUTABLE_FILE` | 无 | electron-builder portable 模式的持久外层 EXE | 仅便携运行时 | `src/main/startup/app-launch-spec.js` |
-| `npm_package_version` | `1.5.0` 回退 | preload 可见版本字符串 | 否 | `src/preload/main-preload.js` |
+| `npm_package_version` | `1.6.0` 回退 | preload 可见版本字符串 | 否 | `src/preload/main-preload.js` |
 | `AI provider/apiUrl/model/apiKey` | DeepSeek 兼容默认配置；Key 为空 | 用户主动配置 AI 服务 | AI 功能需要 | `renderer/ai-provider.js`、localStorage |
 | 主题 | `dark` | 深浅主题 | 否 | `renderer/app.js` |
 | 亮度 | 100% | 界面亮度约束为 75%–125% | 否 | `renderer/ui-appearance.js` |
