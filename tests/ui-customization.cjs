@@ -151,12 +151,12 @@ app.whenReady().then(async () => {
       canvas.height = 360;
       const context = canvas.getContext("2d");
       const wash = context.createLinearGradient(0, 0, 640, 360);
-      wash.addColorStop(0, "#121b2e");
-      wash.addColorStop(0.52, "#749278");
-      wash.addColorStop(1, "#f4d393");
+      wash.addColorStop(0, "#10182b");
+      wash.addColorStop(0.55, "#263830");
+      wash.addColorStop(1, "#292135");
       context.fillStyle = wash;
       context.fillRect(0, 0, 640, 360);
-      context.fillStyle = "#e9dbb9";
+      context.fillStyle = "#bca272";
       context.beginPath();
       context.arc(458, 129, 58, 0, Math.PI * 2);
       context.fill();
@@ -187,18 +187,18 @@ app.whenReady().then(async () => {
     await choose();
     const beforeApply = await evaluate(main, () => {
       const transparency = document.getElementById("background-transparency");
-      transparency.value = "62";
+      transparency.value = "15";
       transparency.dispatchEvent(new Event("input"));
       return {
         main: document.getElementById("app-background").childElementCount,
         opacity: getComputedStyle(document.querySelector("#background-preview img")).opacity
       };
     });
-    assert.deepEqual(beforeApply, { main: 0, opacity: "0.38" });
+    assert.deepEqual(beforeApply, { main: 0, opacity: "0.85" });
     await capture(main, "appearance-preview.png");
     await evaluate(main, () => document.getElementById("background-apply").click());
     assert.equal(await waitBackground(), true);
-    assert.equal((await backgroundStore.read()).transparency, 62);
+    assert.equal((await backgroundStore.read()).transparency, 15);
     const sourceImage = selectedMedia;
     fs.unlinkSync(sourceImage);
 
@@ -208,9 +208,76 @@ app.whenReady().then(async () => {
     assert.equal(await waitBackground(), true);
     await evaluate(main, () => {
       if (document.documentElement.dataset.theme !== "light") document.getElementById("theme-toggle").click();
+      if (!document.querySelector(".ai-panel").classList.contains("is-collapsed")) {
+        document.getElementById("ai-collapse-btn").click();
+      }
     });
+    const checkMaterial = async () => {
+      const material = await evaluate(main, async () => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const transitions = [...document.querySelectorAll(".app-shell .panel")]
+          .flatMap(panel => panel.getAnimations())
+          .filter(animation => animation.playState === "running");
+        await Promise.allSettled(transitions.map(animation => animation.finished));
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const pixel = canvas.getContext("2d");
+        const rgba = (...layers) => {
+          pixel.clearRect(0, 0, 1, 1);
+          for (const layer of layers) {
+            pixel.fillStyle = layer;
+            pixel.fillRect(0, 0, 1, 1);
+          }
+          return pixel.getImageData(0, 0, 1, 1).data;
+        };
+        const luminance = ([r, g, b]) => [r, g, b].map(value => {
+          const channel = value / 255;
+          return channel < 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        }).reduce((light, channel, index) => light + channel * [0.2126, 0.7152, 0.0722][index], 0);
+        const contrast = (one, two) => {
+          const levels = [luminance(one), luminance(two)].sort((a, b) => b - a);
+          return (levels[0] + 0.05) / (levels[1] + 0.05);
+        };
+        const style = selector => getComputedStyle(document.querySelector(selector));
+        const wash = getComputedStyle(document.getElementById("app-background"), "::after").backgroundColor;
+        const worstBackground = document.documentElement.dataset.theme === "light" ? "#000" : "#fff";
+        const panel = style(".task-workbench");
+        const button = style(".ai-panel.is-collapsed .icon-btn");
+        const task = style(".task-row");
+        const screen = document.getElementById("app-background").getBoundingClientRect();
+        const media = document.querySelector("#app-background .background-media").getBoundingClientRect();
+        return {
+          washAlpha: rgba(wash)[3],
+          panelAlpha: rgba(panel.backgroundColor)[3],
+          panelBorder: rgba(panel.borderTopColor)[3],
+          collapsedAlpha: rgba(style(".ai-panel.is-collapsed").backgroundColor)[3],
+          headerAlpha: rgba(style(".brand-bar").backgroundColor)[3],
+          headerImage: style(".brand-bar").backgroundImage,
+          taskAlpha: rgba(task.backgroundColor)[3],
+          coversScreen: media.left <= screen.left && media.right >= screen.right &&
+            media.top <= screen.top && media.bottom >= screen.bottom,
+          actionOpacity: button.opacity,
+          secondaryContrast: contrast(rgba(panel.getPropertyValue("--text-secondary").trim()),
+            rgba(worstBackground, wash, panel.backgroundColor)),
+          taskContrast: contrast(rgba(task.getPropertyValue("--text-muted").trim()),
+            rgba(worstBackground, wash, panel.backgroundColor, task.backgroundColor))
+        };
+      });
+      assert.ok(material.washAlpha >= 165 && material.washAlpha <= 220, JSON.stringify(material));
+      assert.ok(material.panelAlpha <= 40 && material.panelBorder <= 15, JSON.stringify(material));
+      assert.equal(material.collapsedAlpha, 0);
+      assert.equal(material.headerAlpha, 0);
+      assert.equal(material.headerImage, "none");
+      assert.ok(material.taskAlpha > material.panelAlpha && material.taskAlpha < 185, JSON.stringify(material));
+      assert.equal(material.coversScreen, true, "blur overscan covers all window edges");
+      assert.equal(material.actionOpacity, "1");
+      assert.ok(material.secondaryContrast >= 4.5 && material.taskContrast >= 4.5, JSON.stringify(material));
+    };
+    await checkMaterial();
     await capture(main, "appearance-light.png");
     await evaluate(main, () => document.getElementById("theme-toggle").click());
+    await checkMaterial();
+    await evaluate(main, () => document.getElementById("ai-collapse-btn").click());
     await capture(main, "appearance-dark.png");
     await showAppearance();
     const invalid = path.join(testProfile, "broken-image.png");

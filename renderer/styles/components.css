@@ -429,18 +429,38 @@ dialog::backdrop { background: rgba(17, 24, 21, .48); }
 .app-background,
 .background-preview__media { overflow: hidden; pointer-events: none; }
 .app-background { position: fixed; inset: 0; }
-.has-app-background .app-shell { position: relative; }
-.has-app-background .panel {
-  background: color-mix(in srgb, var(--surface-raised) 89%, transparent);
+:is(.has-app-background, .background-preview) {
+  --background-wash: color-mix(in srgb, var(--surface-base) 74%, transparent);
+  --background-panel: color-mix(in srgb, var(--surface-raised) 10%, transparent);
+  --background-card: color-mix(in srgb, var(--surface-raised) 56%, transparent);
+  --background-edge: color-mix(in srgb, var(--text) 10%, transparent);
+  --background-muted-text: color-mix(in srgb, var(--text-muted) 80%, var(--text));
 }
-.has-app-background .brand-bar {
-  background: linear-gradient(180deg, var(--surface) 1.5rem, color-mix(in srgb, var(--surface) 78%, transparent));
+[data-theme="dark"] :is(.has-app-background, .background-preview) {
+  --background-wash: color-mix(in srgb, var(--surface-base) 81%, transparent);
 }
+.has-app-background .app-background::after,
+.background-preview__media:has(> .background-media)::after {
+  position: absolute;
+  inset: 0;
+  background: var(--background-wash);
+  content: "";
+}
+.has-app-background .app-shell {
+  position: relative;
+  --text-muted: var(--background-muted-text);
+}
+.has-app-background .panel { border-color: transparent; background: var(--background-panel); }
+.has-app-background .ai-panel.is-collapsed { background: transparent; }
+.has-app-background :is(.brand-bar, .panel-header) { border-bottom-color: var(--background-edge); }
+.has-app-background .chat-footer { border-top-color: var(--background-edge); }
+.has-app-background .task-row { border-color: var(--background-edge); background: var(--background-card); }
 .background-preview__media { position: absolute; inset: 0; }
 .background-media {
   position: absolute;
   inset: calc(-1 * var(--background-bleed, 0px));
   width: calc(100% + 2 * var(--background-bleed, 0px));
+  max-width: none;
   height: calc(100% + 2 * var(--background-bleed, 0px));
   object-fit: cover;
   filter: blur(var(--background-blur, 0px));
@@ -469,14 +489,14 @@ dialog::backdrop { background: rgba(17, 24, 21, .48); }
   gap: 7px;
   width: min(84%, 230px);
   padding: 8px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface-raised) 89%, transparent);
+  background: var(--background-panel);
   z-index: 1;
 }
 .background-preview__title { font-family: var(--font-display); font-weight: 600; }
 .background-preview__tag { padding: 2px 6px; border-radius: var(--radius-sm); color: var(--accent-strong); background: var(--accent-soft); font-size: .7rem; }
-.background-preview__row { grid-column: 1 / -1; padding: 5px 7px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-raised); font-size: .75rem; }
+.background-preview__row { grid-column: 1 / -1; padding: 5px 7px; border: 1px solid var(--background-edge); border-radius: var(--radius-sm); background: var(--background-card); font-size: .75rem; }
 .background-range {
   display: grid;
   grid-template-columns: 4rem minmax(0, 1fr) 3.2rem;

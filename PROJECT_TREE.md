@@ -149,6 +149,7 @@ localStorage 当前关键键：`smart_tasks`、`deepseek_api_key`、`deepseek_ch
 ## 9. 二次开发入口
 
 - 修改保留策略从 `renderer/task-retention.js` 与数据存储设置接入。修改背景选项从 `renderer/background-controller.js` 和 `src/main/appearance/` 接入。专项回归由 `tests/ui-customization.cjs` 覆盖。
+- 自定义背景的整窗底色、面板填色、任务条边线与预览材质统一在 `renderer/styles/components.css` 定义。
 
 最常改的 3 个文件：`renderer/app.js`（任务与界面编排）、`renderer/settings-controller.js`（设置交互）、`main.js`（仅主进程装配）。修改前先确认是否能落在对应纯模型或 `src/main/` 职责模块，避免继续扩大入口文件。
 
