@@ -16,11 +16,13 @@ test("markTaskDone records completedAt and undo clears it", () => {
   assert.equal(task.completedAt, null);
 });
 
-test("pruneCompletedTasks removes only tasks completed more than 15 days ago", () => {
-  const now = 16 * 24 * 60 * 60 * 1000;
+test("pruneCompletedTasks expires tasks at 30 days by default", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const now = 31 * day;
   const tasks = [
     { id: "old", done: true, completedAt: 0 },
-    { id: "new", done: true, completedAt: now - 14 * 24 * 60 * 60 * 1000 },
+    { id: "boundary", done: true, completedAt: now - 30 * day },
+    { id: "new", done: true, completedAt: now - 29 * day },
     { id: "active", done: false, completedAt: null }
   ];
   assert.deepEqual(

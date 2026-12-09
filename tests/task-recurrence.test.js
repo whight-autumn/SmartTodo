@@ -173,7 +173,7 @@ test("user children reset while historical carryovers keep their state", () => {
 
 test("completed recurring templates survive pruning but old carryovers do not", () => {
   const now = local(2026, 10, 20, 12).getTime();
-  const completedAt = local(2026, 9, 21, 12).getTime();
+  const completedAt = local(2026, 9, 19, 12).getTime();
   const recurringRoot = root({ done: true, completedAt });
   const userChild = {
     ...root(), id: "child", parentId: "root", recurrence: { type: "none" }, done: true, completedAt

@@ -11,7 +11,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function createTaskModel(recurrenceModel) {
   if (!recurrenceModel) throw new Error("周期模型加载失败");
   const PRIORITY_WEIGHT = { high: 3, medium: 2, low: 1 };
-  const COMPLETED_RETENTION_MS = 15 * 24 * 60 * 60 * 1000;
+  const COMPLETED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
   const ATTENTION_WINDOW_MS = 24 * 60 * 60 * 1000;
   const MAX_TASK_ATTACHMENTS = 10;
   const MAX_TASK_ATTACHMENT_BYTES = 20 * 1024 * 1024;
@@ -214,7 +214,8 @@
     return source.filter(task => {
       if (!task.done || task.completedAt == null) return true;
       if (belongsToRecurringTemplate(task)) return true;
-      return now - Number(task.completedAt) <= retentionMs;
+      const completedAt = Number(task.completedAt);
+      return !Number.isFinite(completedAt) || now - completedAt < retentionMs;
     });
   }
 
