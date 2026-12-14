@@ -18,25 +18,25 @@
   const TASK_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 
   function normalizePriority(priority) {
-    return Object.prototype.hasOwnProperty.call(PRIORITY_WEIGHT, priority)
+    return typeof priority === "string" && Object.hasOwn(PRIORITY_WEIGHT, priority)
       ? priority
       : "medium";
   }
 
-  function taskNeedsAttention(task, now = Date.now()) {
+  function taskNeedsAttention(task, now = Date.now(), effectiveById) {
     if (!task || task.done) return false;
-    if (task.pinned || normalizePriority(task.priority) === "high") return true;
+    if (task.pinned || (effectiveById?.get(task.id) ?? normalizePriority(task.priority)) === "high") return true;
     if (!task.remindTime) return false;
 
     const reminderAt = new Date(task.remindTime).getTime();
     return Number.isFinite(reminderAt) && reminderAt <= now + ATTENTION_WINDOW_MS;
   }
 
-  function compareTasks(a, b) {
+  function compareTasks(a, b, effectiveById) {
     if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
     if (!!a.done !== !!b.done) return a.done ? 1 : -1;
-    const priorityDiff = PRIORITY_WEIGHT[normalizePriority(b.priority)]
-      - PRIORITY_WEIGHT[normalizePriority(a.priority)];
+    const priorityDiff = PRIORITY_WEIGHT[effectiveById.get(b.id) ?? normalizePriority(b.priority)]
+      - PRIORITY_WEIGHT[effectiveById.get(a.id) ?? normalizePriority(a.priority)];
     if (priorityDiff) return priorityDiff;
     return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
   }
@@ -163,8 +163,46 @@
     });
   }
 
-  function sortTasks(list) {
-    return [...(Array.isArray(list) ? list : [])].sort(compareTasks);
+  function buildTaskPriorityIndex(taskList) {
+    const source = Array.isArray(taskList) ? taskList : [];
+    const byId = new Map(source.filter(task => task?.id).map(task => [task.id, task]));
+    const effectiveById = new Map([...byId].map(([id, task]) => [id, normalizePriority(task.priority)]));
+    const inheritedIds = new Set();
+    const parentByChild = new Map();
+    const pendingChildren = new Map();
+    const highestChild = new Map();
+    const participates = task => task && !task.done && task.systemMeta?.role !== "recurrence-carryover";
+
+    for (const task of byId.values()) {
+      const parent = byId.get(task.parentId);
+      if (!participates(task) || !participates(parent) || task.id === parent.id) continue;
+      parentByChild.set(task.id, parent.id);
+      pendingChildren.set(parent.id, (pendingChildren.get(parent.id) || 0) + 1);
+    }
+
+    // Process leaves first. A cycle never reaches zero and keeps its manual values.
+    const ready = [...byId.keys()].filter(id => !pendingChildren.has(id));
+    for (const id of ready) {
+      if (highestChild.has(id)) {
+        effectiveById.set(id, highestChild.get(id));
+        inheritedIds.add(id);
+      }
+      const parentId = parentByChild.get(id);
+      if (parentId === undefined) continue;
+      const priority = effectiveById.get(id);
+      const previous = highestChild.get(parentId);
+      if (previous === undefined || PRIORITY_WEIGHT[priority] > PRIORITY_WEIGHT[previous]) {
+        highestChild.set(parentId, priority);
+      }
+      const remaining = pendingChildren.get(parentId) - 1;
+      pendingChildren.set(parentId, remaining);
+      if (remaining === 0) ready.push(parentId);
+    }
+    return { effectiveById, inheritedIds };
+  }
+
+  function sortTasks(list, effectiveById = buildTaskPriorityIndex(list).effectiveById) {
+    return [...(Array.isArray(list) ? list : [])].sort((a, b) => compareTasks(a, b, effectiveById));
   }
 
   function buildTaskIndex(taskList) {
@@ -180,11 +218,12 @@
         roots.push(task);
       }
     });
-    roots.sort(compareTasks);
+    const priority = buildTaskPriorityIndex(taskList);
+    roots.sort((a, b) => compareTasks(a, b, priority.effectiveById));
     childrenByParent.forEach((children, parentId) => {
-      childrenByParent.set(parentId, sortTasks(children));
+      childrenByParent.set(parentId, sortTasks(children, priority.effectiveById));
     });
-    return { byId, roots, childrenByParent };
+    return { byId, roots, childrenByParent, ...priority };
   }
 
   function markTaskDone(task, done, now = Date.now()) {
@@ -344,7 +383,7 @@
     return depth;
   }
 
-  function getVisibleTaskIds(taskList, filter = "active", now = Date.now()) {
+  function getVisibleTaskIds(taskList, filter = "active", now = Date.now(), effectiveById) {
     const normalizedTasks = normalizeTasks(taskList);
 
     if (filter === "completed") {
@@ -357,9 +396,10 @@
 
     const taskMap = new Map(normalizedTasks.map(task => [task.id, task]));
     const visibleIds = new Set();
+    const priorities = effectiveById ?? buildTaskPriorityIndex(normalizedTasks).effectiveById;
 
     normalizedTasks
-      .filter(task => taskNeedsAttention(task, now))
+      .filter(task => taskNeedsAttention(task, now, priorities))
       .forEach(task => {
         let current = task;
         const ancestry = new Set();
@@ -374,10 +414,11 @@
     return visibleIds;
   }
 
-  function getTaskFilterCounts(taskList, now = Date.now()) {
+  function getTaskFilterCounts(taskList, now = Date.now(), effectiveById) {
     const normalizedTasks = normalizeTasks(taskList);
+    const priorities = effectiveById ?? buildTaskPriorityIndex(normalizedTasks).effectiveById;
     return {
-      attention: normalizedTasks.filter(task => taskNeedsAttention(task, now)).length,
+      attention: normalizedTasks.filter(task => taskNeedsAttention(task, now, priorities)).length,
       active: normalizedTasks.filter(task => !task.done).length,
       completed: normalizedTasks.filter(task => task.done).length
     };
@@ -393,6 +434,7 @@
     normalizeSystemMeta,
     applyTaskNoteEdit,
     normalizeTasks,
+    buildTaskPriorityIndex,
     sortTasks,
     buildTaskIndex,
     markTaskDone,

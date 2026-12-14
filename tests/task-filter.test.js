@@ -49,7 +49,7 @@ test("需关注中的匹配子任务保留父任务上下文并隐藏无关兄�
   assert.deepEqual([...visibleIds].sort(), ["focused-child", "parent"]);
 });
 
-test("筛选数量分别统计直接需关注、全部进行中和已完成任务", () => {
+test("筛选数量包含从子任务继承高优先级的主任务", () => {
   const tasks = [
     createTask({ id: "parent" }),
     createTask({ id: "high-child", parentId: "parent", priority: "high" }),
@@ -58,7 +58,7 @@ test("筛选数量分别统计直接需关注、全部进行中和已完成任�
   ];
 
   assert.deepEqual(getTaskFilterCounts(tasks, NOW), {
-    attention: 2,
+    attention: 3,
     active: 3,
     completed: 1
   });
