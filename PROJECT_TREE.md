@@ -1,6 +1,6 @@
 # PROJECT_TREE — SmartTodo
 
-最后更新: 2026-12-09 | 对应版本: v1.6.0 | 遵循宪章: EC v1.4.0 | 维护者: Agent + 使用者
+最后更新 2026-12-14 | 对应发布版本 v1.6.0 | 工程宪章 EC v1.4.0 | 维护者 Agent + 使用者
 
 ## 1. 目录骨架
 
@@ -135,6 +135,7 @@ localStorage 当前关键键：`smart_tasks`、`deepseek_api_key`、`deepseek_ch
 | 工程宪章流程 | 文档化流程 | L1 双门禁、逐任务验证、清理与交接 | `AGENTS.md` → `ENGINEERING_CHARTER.md` → `docs/01_design/` / `docs/02_plan/` |
 | 文件职责索引 | 参考文档 | 精确定位正式文件与测试分组 | `docs/reference/文件说明.md` |
 | 结构治理冒烟 | 归档验证脚本 | 复验新路径、旧根文件清零与本地产物清理结果 | `python docs/99_archive/smoke/2026-10-16-v1.5.0/smoke_structure_paths.py` |
+| 任务笺父子分组冒烟 | 归档验证脚本 | 复验优先级计算、任务笺选取与实际双窗口联动 | `python docs/99_archive/smoke/2026-12-14-v1.6.0/smoke_widget_task_hierarchy.py` |
 
 ## 8. 已知问题与技术债
 
@@ -155,12 +156,12 @@ localStorage 当前关键键：`smart_tasks`、`deepseek_api_key`、`deepseek_ch
 
 | 我想改… | 应该动这里 | 注意事项 |
 |---|---|---|
-| 任务字段、排序、周期或提醒 | `renderer/task-model.js`、`renderer/recurrence-model.js`，再由 `renderer/app.js` 接入 | 保留 localStorage 键和历史任务规范化；更新模型测试 |
+| 任务优先级、排序、周期或提醒 | `renderer/task-model.js`、`renderer/recurrence-model.js`，再由 `renderer/app.js` 接入 | 有效优先级由任务模型计算，localStorage 中的优先级保存手动值 |
 | AI provider 或 SSE 解析 | `renderer/ai-provider.js`、`renderer/settings-controller.js` | 不记录或上传 Key；离线任务能力必须独立 |
 | 设置项或数据迁移入口 | `renderer/settings-controller.js`、`src/preload/main-preload.js`、`src/main/settings/app-settings-ipc.js` | 新 IPC/字段属于接口变更，必须走 L1；保持发送者和精确 payload 校验 |
 | 运行目录安全规则 | `src/main/runtime/runtime-data-manager.js`、`src/main/paths/main-paths.js` | 失败必须保留可验证原数据；不可用时宁可停止启动 |
 | 附件能力 | `src/main/attachments/` 与 renderer 附件调用 | 保持受管根、随机磁盘名、数量/大小限制和事务顺序 |
-| 任务笺排序/显示 | `renderer/widget-model.js`、`renderer/widget.*` | 主窗口仍是唯一任务写入者；任务笺只接收白名单快照 |
+| 任务笺排序与显示 | `renderer/widget-model.js`、`renderer/widget.*` | 模型先取前五，再按父子关系分组。快照用 `hasVisibleParent` 控制枝线，主窗口独占任务写入 |
 | 窗口、托盘、通知装配 | `main.js`，具体能力下沉到 `src/main/` | `main.js` 保持薄；不要把业务逻辑重新放回根入口 |
 | 样式或主题 | `renderer/styles/`、`DESIGN.md` | 同时验证深浅主题、窄窗、125%/150% 缩放与 reduced motion |
 | 发布版本 | `package.json`、`package-lock.json`、README、CHANGELOG、release 说明和版本测试 | 构建、校验值、标签与 GitHub 写操作必须单独获批 |

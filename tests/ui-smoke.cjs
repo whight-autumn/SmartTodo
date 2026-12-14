@@ -707,6 +707,7 @@ app.whenReady().then(async () => {
           );
           resolve({
             attentionText: document.querySelector(".task-list").innerText,
+            parentPriority: document.querySelector('[data-id="context-parent"]')?.dataset.priority,
             counts
           });
         }));
@@ -1302,7 +1303,8 @@ app.whenReady().then(async () => {
     assert.match(filterResult.attentionText, /关注任务的主任务上下文/);
     assert.match(filterResult.attentionText, /需要关注的子任务/);
     assert.doesNotMatch(filterResult.attentionText, /无需关注的兄弟任务/);
-    assert.deepEqual(filterResult.counts, { attention: "3", active: "10", completed: "1" });
+    assert.equal(filterResult.parentPriority, "high");
+    assert.deepEqual(filterResult.counts, { attention: "4", active: "10", completed: "1" });
     assert.equal(result.lightTheme.theme, "light");
     assert.equal(darkTheme.theme, "dark");
     assert.ok(
