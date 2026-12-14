@@ -17,8 +17,10 @@ test("only a successful task save publishes a sanitized widget snapshot", () => 
   const publishBody = appSource.match(/function publishTaskWidgetSnapshot\(\)\s*\{([\s\S]*?)\n\}/)?.[1] || "";
   assert.match(publishBody, /priority:\s*taskIndex\.effectiveById\.get\(task\.id\)/);
   assert.match(publishBody, /widgetModel\.createWidgetSnapshot\(displayTasks,/);
+  const persistBody = appSource.match(/function persistTaskRecords\([^)]*\)\s*\{([\s\S]*?)\n\}/)?.[1] || "";
+  assert.match(persistBody, /saveJSON\(STORAGE_KEYS\.tasks, nextTasks\)[\s\S]*tasks = nextTasks/);
   const saveBody = appSource.match(/function saveTasks\([^)]*\)\s*\{([\s\S]*?)\n\}/)?.[1] || "";
-  assert.match(saveBody, /saveJSON\(STORAGE_KEYS\.tasks, tasks\)[\s\S]*publishTaskWidgetSnapshot\(\)/);
+  assert.match(saveBody, /persistTaskRecords\(tasks\)[\s\S]*refreshSavedTasks\(publishWidget\)/);
 });
 
 test("widget completion is allowlisted and rolls back on persistence failure", () => {

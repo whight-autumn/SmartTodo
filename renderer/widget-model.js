@@ -79,16 +79,20 @@
   }
 
   function resolveWidgetFamily(id, parentById, selectedIds) {
+    if (!parentById.has(id)) {
+      return { rootId: Symbol(), selectedAncestor: null, hasVisibleParent: false };
+    }
+    const directParent = parentById.get(id);
     const seen = new Set([id]);
     let rootId = id;
     let selectedAncestor = null;
-    for (let parentId = parentById.get(id); parentById.has(parentId); parentId = parentById.get(parentId)) {
+    for (let parentId = directParent; parentById.has(parentId); parentId = parentById.get(parentId)) {
       if (seen.has(parentId)) return { rootId: id, selectedAncestor: null, hasVisibleParent: false };
       seen.add(parentId);
       rootId = parentId;
       if (selectedAncestor === null && selectedIds.has(parentId)) selectedAncestor = parentId;
     }
-    return { rootId, selectedAncestor, hasVisibleParent: selectedIds.has(parentById.get(id)) };
+    return { rootId, selectedAncestor, hasVisibleParent: selectedAncestor !== null && selectedAncestor === directParent };
   }
 
   function groupWidgetTasks(selected, parentById) {
@@ -116,10 +120,17 @@
 
   function createWidgetSnapshot(taskList, appearance = {}, now = Date.now()) {
     const source = Array.isArray(taskList) ? taskList : [];
-    const sourceById = new Map(source.filter(task => task?.id).map(task => [String(task.id), task]));
-    const parentById = new Map(Array.from(sourceById, ([id, task]) => [
-      id, task.parentId ? String(task.parentId) : null
-    ]));
+    const sourceById = new Map();
+    for (const task of source) {
+      if (!task?.id) continue;
+      const id = String(task.id);
+      // An ambiguous ID cannot identify a parent or a child in the hierarchy.
+      sourceById.set(id, sourceById.has(id) ? null : task);
+    }
+    const parentById = new Map();
+    for (const [id, task] of sourceById) {
+      if (task) parentById.set(id, task.parentId ? String(task.parentId) : null);
+    }
     const displayTasks = source.map((task, order) => toWidgetTask(
       task,
       sourceById.get(parentById.get(String(task?.id)))?.title,

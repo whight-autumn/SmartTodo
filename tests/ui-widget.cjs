@@ -267,7 +267,11 @@ app.whenReady().then(async () => {
         { id: "automation", title: "自动化测试平台 2.0 功能测试", priority: "high", createdAt: now - 4000 },
         { id: "falcon", title: "Falcon", priority: "low", createdAt: now - 3000 },
         { id: "schematic", title: "集成测试板原理图", parentId: "falcon", priority: "medium", createdAt: now - 2000 },
-        { id: "pcb", title: "集成测试板 PCB 图", parentId: "falcon", priority: "high", remindTime: new Date(now + 3600000).toISOString(), createdAt: now - 1000 }
+        { id: "pcb", title: "集成测试板 PCB 图", parentId: "falcon", priority: "high", remindTime: new Date(now + 3600000).toISOString(), createdAt: now - 1000 },
+        { id: "cycle-a", title: "旧循环任务 A", parentId: "cycle-b", priority: "low", createdAt: now - 9000 },
+        { id: "cycle-b", title: "旧循环任务 B", parentId: "cycle-a", priority: "low", createdAt: now - 8500 },
+        { id: "cycle-child", title: "旧任务的正常子任务", parentId: "cycle-a", priority: "low", createdAt: now - 8000 },
+        { id: "self-cycle", title: "旧自引用任务", parentId: "self-cycle", priority: "low", createdAt: now - 7500 }
       ]));
       location.reload();
     })()`);
@@ -326,6 +330,40 @@ app.whenReady().then(async () => {
         }
       }
     }
+    const cycleRows = await mainWindow.webContents.executeJavaScript(`
+      ['cycle-a', 'cycle-b', 'cycle-child', 'self-cycle'].map(id =>
+        document.querySelector('[data-id="' + id + '"]')?.dataset.depth)
+    `);
+    assert.deepEqual(cycleRows, ["0", "0", "1", "0"]);
+    const aiTaskLines = await mainWindow.webContents.executeJavaScript("buildTaskPromptLines()");
+    assert.ok(aiTaskLines.some(line => line.startsWith("Falcon（优先级：高）")));
+
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key === "smart_tasks") {
+          Storage.prototype.setItem = original;
+          throw new Error("mock priority write failure");
+        }
+        return original.call(this, key, value);
+      };
+    })()`);
+    await setPcbPriority("low");
+    const nextTheme = await mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById('theme-toggle').click();
+      return document.documentElement.dataset.theme;
+    })()`);
+    await waitFor(widgetWindow, `document.documentElement.dataset.theme === '${nextTheme}'`);
+    await assertFalconPriority("high", "高");
+    const failedPriority = await mainWindow.webContents.executeJavaScript(`({
+      shown: document.querySelector('[data-id="pcb"] [data-action="change-priority"]').value,
+      stored: JSON.parse(localStorage.getItem("smart_tasks")).find(task => task.id === "pcb").priority,
+      toast: document.getElementById("toast-container").textContent
+    })`);
+    assert.equal(failedPriority.shown, "high");
+    assert.equal(failedPriority.stored, "high");
+    assert.match(failedPriority.toast, /优先级保存失败/);
+
     await setPcbPriority("low");
     await assertFalconPriority("medium", "中");
     await setPcbPriority("high");

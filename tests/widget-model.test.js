@@ -125,6 +125,20 @@ test("invalid parents and cycles cannot produce branches", () => {
   assert.equal(tasks[1].parentTitle, "");
 });
 
+test("ambiguous parent IDs preserve all five candidates without duplicating children", () => {
+  const source = [
+    task("duplicate", { title: "第一条主任务" }),
+    task("child-a", { parentId: "duplicate" }),
+    task("duplicate", { title: "第二条主任务" }),
+    task("child-b", { parentId: "duplicate" }),
+    task("child-c", { parentId: "duplicate" })
+  ];
+  const snapshot = createWidgetSnapshot(source, {}, NOW);
+  assert.deepEqual(snapshot.tasks.map(item => item.title), source.map(item => item.title));
+  assert.deepEqual(normalizeWidgetSnapshot(snapshot).tasks, snapshot.tasks);
+  assert.ok(snapshot.tasks.every(item => !item.hasVisibleParent && !item.parentTitle));
+});
+
 test("snapshot exposes labels but not writable recurrence metadata", () => {
   const snapshot = createWidgetSnapshot([
     task("weekly", {

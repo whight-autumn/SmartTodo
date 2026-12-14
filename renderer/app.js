@@ -339,7 +339,11 @@ els.time.addEventListener("dblclick", guardReminderTimeDoubleClick);
    任务与子任务
    ========================================================== */
 function publishTaskWidgetSnapshot() {
-  applyRecurringTaskRollovers(Date.now(), { publishWidget: false });
+  try {
+    applyRecurringTaskRollovers(Date.now(), { publishWidget: false });
+  } catch (error) {
+    console.warn("周期任务保存失败，任务笺继续显示已保存的任务。", error);
+  }
   if (!window.desktop?.publishTaskWidgetSnapshot) return Promise.resolve(false);
   const theme = document.documentElement.getAttribute("data-theme") || "dark";
   const brightness = uiAppearance.resolveBrightness(els.brightnessSlider.value).value;
@@ -353,11 +357,20 @@ function publishTaskWidgetSnapshot() {
   ).catch(() => false);
 }
 
-function saveTasks({ publishWidget = true } = {}) {
+function persistTaskRecords(nextTasks) {
+  saveJSON(STORAGE_KEYS.tasks, nextTasks);
+  tasks = nextTasks;
   taskIndexDirty = true;
-  saveJSON(STORAGE_KEYS.tasks, tasks);
+}
+
+function refreshSavedTasks(publishWidget = true) {
   reconcileReminderFingerprints();
   if (publishWidget && widgetPublishingReady) void publishTaskWidgetSnapshot();
+}
+
+function saveTasks({ publishWidget = true } = {}) {
+  persistTaskRecords(tasks);
+  refreshSavedTasks(publishWidget);
 }
 
 function saveReminderFingerprints() {
@@ -381,10 +394,8 @@ function reconcileReminderFingerprints() {
 function applyRecurringTaskRollovers(now = Date.now(), { publishWidget = true } = {}) {
   const result = taskModel.rollRecurringTasks(tasks, now, uid);
   if (!result.changed) return false;
-  tasks = result.tasks;
-  taskIndexDirty = true;
-  saveTasks({ publishWidget });
-  reconcileReminderFingerprints();
+  persistTaskRecords(result.tasks);
+  refreshSavedTasks(publishWidget);
   renderParentOptions();
   queueTaskRender();
   return true;
@@ -511,9 +522,7 @@ function persistRetentionTasks(plan) {
   if (plan.attachmentOwnerIds.length) {
     saveJSON(retentionCleanupKey, [...new Set([...readRetentionCleanupOwners(), ...plan.attachmentOwnerIds])]);
   }
-  saveJSON(STORAGE_KEYS.tasks, plan.tasks);
-  tasks = plan.tasks;
-  taskIndexDirty = true;
+  persistTaskRecords(plan.tasks);
   plan.removedIds.forEach(id => { delete collapsedMap[id]; });
 }
 
@@ -767,7 +776,12 @@ function hydrateTaskAttachmentPreviews() {
 
 
 
-function createTaskItem(task, depth, archive = false, visibleSet = null) {
+function getVisibleTaskChildren(taskId, visibleSet) {
+  return (taskIndex.childrenByParent.get(taskId) || [])
+    .filter(child => visibleSet.has(child.id) && !taskIndex.activeCycleIds.has(child.id));
+}
+
+function createTaskItem(task, depth, archive, hasChildren) {
   const priority = taskIndex.effectiveById.get(task.id);
   const li = document.createElement("li");
   li.className = "task-item task-row task-chapter"
@@ -777,8 +791,6 @@ function createTaskItem(task, depth, archive = false, visibleSet = null) {
   li.dataset.id = task.id;
   li.dataset.depth = String(depth);
   li.dataset.priority = priority;
-  const children = taskIndex.childrenByParent.get(task.id) || [];
-  const hasChildren = children.some(child => !visibleSet || visibleSet.has(child.id));
   const collapsed = currentFilter === "attention" ? false : !!collapsedMap[task.id];
   const parent = task.parentId ? taskIndex.byId.get(task.parentId) : null;
   const parentHtml = archive && parent
@@ -836,10 +848,11 @@ function getTaskRows(visibleSet) {
       .sort((a, b) => (Number(b.completedAt) || 0) - (Number(a.completedAt) || 0))
       .map(task => ({ task, depth: 0, archive: true }));
   }
-  // An undone child must remain visible even when its parent is archived.
+  // Archived or cyclical parents must not hide active tasks.
   const roots = taskModel.sortTasks(tasks.filter(task => !task.done
     && (!task.parentId || !taskIndex.byId.has(task.parentId)
-      || taskIndex.byId.get(task.parentId).done)), taskIndex.effectiveById);
+      || taskIndex.byId.get(task.parentId).done
+      || taskIndex.activeCycleIds.has(task.id))), taskIndex.effectiveById);
   const stack = roots.reverse().map(task => ({ task, depth: 0, archive: false }));
   const rows = [];
   const visited = new Set();
@@ -849,7 +862,7 @@ function getTaskRows(visibleSet) {
     visited.add(row.task.id);
     rows.push(row);
     if (collapsedMap[row.task.id] && currentFilter !== "attention") continue;
-    const children = taskIndex.childrenByParent.get(row.task.id) || [];
+    const children = getVisibleTaskChildren(row.task.id, visibleSet);
     for (let i = children.length - 1; i >= 0; i -= 1) {
       stack.push({ task: children[i], depth: row.depth + 1, archive: false });
     }
@@ -879,8 +892,7 @@ function renderTasks() {
   const minute = Math.floor(now / 60000);
   const nodes = rows.slice(0, visibleTaskLimit).map(({ task, depth, archive }) => {
     wanted.add(task.id);
-    const children = taskIndex.childrenByParent.get(task.id) || [];
-    const hasChildren = children.some(child => visibleSet.has(child.id));
+    const hasChildren = !archive && getVisibleTaskChildren(task.id, visibleSet).length > 0;
     const signature = JSON.stringify([
       task, depth, archive, currentFilter, !!collapsedMap[task.id], hasChildren,
       taskIndex.effectiveById.get(task.id), taskIndex.inheritedIds.has(task.id),
@@ -888,7 +900,7 @@ function renderTasks() {
     ]);
     let cached = taskRowCache.get(task.id);
     if (!cached || cached.signature !== signature) {
-      cached = { signature, node: createTaskItem(task, depth, archive, visibleSet) };
+      cached = { signature, node: createTaskItem(task, depth, archive, hasChildren) };
       taskRowCache.set(task.id, cached);
     }
     return cached.node;
@@ -1501,11 +1513,16 @@ els.list.addEventListener("click", async event => {
     const message = `删除「${task.title}」${descendantCount ? `及其 ${descendantCount} 个子任务` : ""}？此操作无法撤销。`;
     if (!await confirmAction("删除任务", message)) return;
     const idsToDelete = new Set([task.id, ...collectDescendantIds(task.id)]);
-    tasks = tasks.filter(item => !idsToDelete.has(item.id));
+    try {
+      persistTaskRecords(tasks.filter(item => !idsToDelete.has(item.id)));
+    } catch {
+      showToast("任务删除失败，请重试。", "error");
+      return;
+    }
     idsToDelete.forEach(id => {
       delete collapsedMap[id];
     });
-    saveTasks();
+    refreshSavedTasks();
     void cleanupTaskAttachmentDirectories([...idsToDelete]);
     saveCollapsedMap();
     renderParentOptions();
@@ -1531,10 +1548,16 @@ els.list.addEventListener("change", event => {
     if (event.target.checked) showToast(`完成「${task.title}」`, "success");
     renderParentOptions();
   } else if (action === "change-priority") {
-    refreshTaskIndex();
     if (taskIndex.inheritedIds.has(task.id)) return;
-    task.priority = event.target.value;
-    saveTasks();
+    const priority = event.target.value;
+    try {
+      persistTaskRecords(tasks.map(item => item === task ? { ...task, priority } : item));
+    } catch {
+      event.target.value = task.priority;
+      showToast("优先级保存失败，请重试。", "error");
+      return;
+    }
+    if (widgetPublishingReady) void publishTaskWidgetSnapshot();
     renderParentOptions();
     queueTaskRender();
   }
@@ -1599,12 +1622,16 @@ els.form.addEventListener("submit", e => {
     systemMeta: null
   };
 
-  tasks.push(task);
+  try {
+    persistTaskRecords([...tasks, task]);
+  } catch {
+    showToast("任务保存失败，请重试。", "error");
+    return;
+  }
   if (parentId) {
-    collapsedMap[parentId] = false;
     delete collapsedMap[parentId];
   }
-  saveTasks();
+  refreshSavedTasks();
   saveCollapsedMap();
   renderParentOptions();
   queueTaskRender();
@@ -1854,7 +1881,7 @@ function buildTaskPromptLines(list = tasks) {
     const status = task.done ? "已完成" : "进行中";
     const remind = task.remindTime ? "，提醒时间 " + new Date(task.remindTime).toLocaleString("zh-CN") : "";
     const prefix = "  ".repeat(Math.min(depth, 20)) + (depth ? "↳ " : "");
-    result.push(prefix + task.title + "（优先级：" + (PRIORITY_LABELS[task.priority] || "中") + "）"
+    result.push(prefix + task.title + "（优先级：" + PRIORITY_LABELS[index.effectiveById.get(task.id)] + "）"
       + (task.remarks ? " - " + task.remarks : "") + " [" + status + "]" + remind);
     const children = index.childrenByParent.get(task.id) || [];
     for (let i = children.length - 1; i >= 0; i -= 1) {

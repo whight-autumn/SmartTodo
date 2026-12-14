@@ -205,6 +205,26 @@
     return [...(Array.isArray(list) ? list : [])].sort((a, b) => compareTasks(a, b, effectiveById));
   }
 
+  function findActiveCycleIds(byId) {
+    const visited = new Set();
+    const cycleIds = new Set();
+    for (const task of byId.values()) {
+      if (task.done || visited.has(task.id)) continue;
+      const path = new Map();
+      let current = task;
+      while (current && !current.done && !visited.has(current.id)) {
+        if (path.has(current.id)) {
+          for (const id of [...path.keys()].slice(path.get(current.id))) cycleIds.add(id);
+          break;
+        }
+        path.set(current.id, path.size);
+        current = byId.get(current.parentId);
+      }
+      for (const id of path.keys()) visited.add(id);
+    }
+    return cycleIds;
+  }
+
   function buildTaskIndex(taskList) {
     const byId = new Map();
     const childrenByParent = new Map();
@@ -223,7 +243,7 @@
     childrenByParent.forEach((children, parentId) => {
       childrenByParent.set(parentId, sortTasks(children, priority.effectiveById));
     });
-    return { byId, roots, childrenByParent, ...priority };
+    return { byId, roots, childrenByParent, activeCycleIds: findActiveCycleIds(byId), ...priority };
   }
 
   function markTaskDone(task, done, now = Date.now()) {
