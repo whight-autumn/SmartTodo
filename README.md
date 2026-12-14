@@ -6,10 +6,10 @@
 
 <p align="center"><b>本地优先、低调简洁的 Windows 桌面任务管理器</b></p>
 
-<p align="center">最后更新 2026-12-14 · 发布版本 v1.6.0</p>
+<p align="center">最后更新 2026-12-14 · 发布版本 v1.7.0</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.6.0-315e50" alt="Version 1.6.0">
+  <img src="https://img.shields.io/badge/version-1.7.0-315e50" alt="Version 1.7.0">
   <img src="https://img.shields.io/badge/Electron-31-478268?logo=electron&logoColor=white" alt="Electron 31">
   <img src="https://img.shields.io/badge/node:test-source%20review-9c473b" alt="node:test source review">
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-315e50" alt="Windows x64">
@@ -26,13 +26,13 @@
 
 SmartTodo 把主任务、子任务、提醒、附件和可选 AI 助手放在同一个本地工作台中。任务、会话、设置与 API Key 均保存在本机；不配置 AI、甚至断网时，任务管理仍可完整使用。
 
-当前源码版本：V1.6.0（2026-12-09，Windows x64 便携版）。本版增加已完成任务保留时长设置，以及可预览的本地图片和视频背景。列表中的任务条保持紧凑，界面边线随媒体背景柔化。发布信息见 [`release/V1.6.0/版本说明.txt`](release/V1.6.0/版本说明.txt)。
+当前源码版本：V1.7.0（2026-12-14，Windows x64 便携版）。桌面任务笺将入选的父子任务连续排列，主任务优先级跟随未完成子任务中的最高档。[V1.7.0 版本说明](release/V1.7.0/版本说明.txt)
 
 ## 三分钟上手
 
 ### 1. 启动
 
-1. 从 [GitHub Releases](https://github.com/whight-autumn/SmartTodo/releases/tag/v1.6.0) 下载 V1.6.0 Windows x64 便携版，双击即可运行，无需安装。
+1. 下载 V1.7.0 Windows x64 便携版。EXE 可直接运行，ZIP 解压后运行其中的 EXE。[GitHub Releases](https://github.com/whight-autumn/SmartTodo/releases/tag/v1.7.0)
 2. 如果旧版本仍在运行，请先从系统托盘完全退出。
 3. 本项目未进行商业代码签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”；请核对发布页 SHA-256 后继续。
 
@@ -161,6 +161,7 @@ AI 页保留 DeepSeek、OpenAI 和自定义 OpenAI-compatible 服务，填写 AP
 | V1.4.1 | 2026-10-13 | 正式发布 V1.4 功能；点击系统任务提醒可恢复并聚焦主窗口。 |
 | V1.4.2 | 2026-10-13 | 修复 Electron 启动项参数回读缺失导致自启动开关错误回弹。 |
 | V1.5.0 | 2026-10-16 | 隐藏 Windows 默认标题栏，以主题同步的原生窗口控件融入应用界面，并优化顶部品牌与工具的比例和居中关系。 |
+| V1.7.0 | 2026-12-14 | 任务笺按父子关系分组，主任务优先级跟随未完成子任务的最高档。 |
 | V1.6.0 | 2026-12-09 | 新增完成任务保留时长和媒体背景预览，修复少量任务时的行高拉伸，柔化自定义背景下的界面边线。 |
 
 完整演进背景、兼容策略和各版本详细改动见 [`release/版本迭代说明.md`](release/版本迭代说明.md)；面向开发者的变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
@@ -227,7 +228,7 @@ DS-001 结构治理后的真实 Electron 测试已复验通过：设置中心在
 npm run dist
 ```
 
-当前 Windows x64 便携包为 `SmartTodo-1.6.0.exe`。EXE 通过 GitHub Release 分发，文件大小、SHA-256 与签名状态见 [V1.6.0 版本说明](release/V1.6.0/版本说明.txt)。
+Windows x64 发布资产包括 `SmartTodo-1.7.0.exe` 和 `SmartTodo-1.7.0.zip`。ZIP 内含同一便携 EXE 和校验文件。[V1.7.0 版本说明](release/V1.7.0/版本说明.txt)
 
 ### 项目结构
 
