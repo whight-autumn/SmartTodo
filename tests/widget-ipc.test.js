@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { registerWidgetIpc } = require("../src/main/widget/widget-ipc.js");
+const { normalizeWidgetSnapshot } = require("../renderer/widget-model.js");
 
 const HANDLED = [
   "widget:publish-snapshot",
@@ -25,7 +26,7 @@ function createWebContents(id) {
   return contents;
 }
 
-function createHarness({ timeout = 50 } = {}) {
+function createHarness({ timeout = 50, normalizeSnapshot = normalizeWidgetSnapshot } = {}) {
   const handlers = new Map();
   const ipcMain = {
     handle(channel, handler) {
@@ -60,14 +61,7 @@ function createHarness({ timeout = 50 } = {}) {
       showMainCalls += 1;
       return true;
     },
-    normalizeSnapshot(value) {
-      return {
-        revision: Number(value?.revision) || 0,
-        theme: value?.theme === "light" ? "light" : "dark",
-        brightness: 100,
-        tasks: []
-      };
-    },
+    normalizeSnapshot,
     actionTimeoutMs: timeout
   });
   const invoke = (channel, sender, payload) => handlers.get(channel)({ sender }, payload);
@@ -97,6 +91,21 @@ test("main publishes a normalized snapshot and widget reads the latest clone", a
   assert.deepEqual(await harness.invoke("widget:get-snapshot", harness.widgetContents), {
     revision: 3, theme: "light", brightness: 100, tasks: []
   });
+});
+
+test("widget IPC preserves family order and sanitized display flags", async () => {
+  const harness = createHarness();
+  const source = { revision: 4, theme: "light", tasks: [
+    { id: "falcon", title: "Falcon" },
+    { id: "pcb", title: "PCB 图", parentTitle: "Falcon", hasVisibleParent: true, parentId: "falcon" }
+  ] };
+  await harness.invoke("widget:publish-snapshot", harness.mainContents, source);
+  const snapshot = await harness.invoke("widget:get-snapshot", harness.widgetContents);
+  assert.deepEqual(snapshot.tasks.map(item => [item.id, item.hasVisibleParent]), [
+    ["falcon", false], ["pcb", true]
+  ]);
+  assert.equal(Object.hasOwn(snapshot.tasks[1], "parentId"), false);
+  assert.deepEqual(harness.widgetContents.sent.at(-1).payload, snapshot);
 });
 
 test("widget toggle forwards a fixed action and resolves only from the main result", async () => {

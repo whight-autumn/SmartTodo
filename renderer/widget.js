@@ -45,7 +45,7 @@
     row.dataset.taskId = task.id;
     row.dataset.priority = task.priority;
     row.dataset.attention = attentionName(task);
-    if (task.parentTitle) row.classList.add("is-child");
+    if (task.hasVisibleParent) row.classList.add("is-child");
 
     const checkWrap = document.createElement("label");
     checkWrap.className = "widget-task__check";

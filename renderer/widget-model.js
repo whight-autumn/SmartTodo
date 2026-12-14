@@ -40,6 +40,7 @@
       id: String(task?.id || ""),
       title: String(task?.title || "").trim(),
       parentTitle: String(parentTitle || "").trim(),
+      hasVisibleParent: task?.hasVisibleParent === true,
       remindTime: typeof task?.remindTime === "string" ? task.remindTime : null,
       priority: PRIORITIES.has(task?.priority) ? task.priority : "medium",
       pinned: !!task?.pinned,
@@ -77,12 +78,51 @@
       .map(({ task }) => task);
   }
 
+  function resolveWidgetFamily(id, parentById, selectedIds) {
+    const seen = new Set([id]);
+    let rootId = id;
+    let selectedAncestor = null;
+    for (let parentId = parentById.get(id); parentById.has(parentId); parentId = parentById.get(parentId)) {
+      if (seen.has(parentId)) return { rootId: id, selectedAncestor: null, hasVisibleParent: false };
+      seen.add(parentId);
+      rootId = parentId;
+      if (selectedAncestor === null && selectedIds.has(parentId)) selectedAncestor = parentId;
+    }
+    return { rootId, selectedAncestor, hasVisibleParent: selectedIds.has(parentById.get(id)) };
+  }
+
+  function groupWidgetTasks(selected, parentById) {
+    const selectedIds = new Set(selected.map(task => task.id));
+    const families = new Map();
+    const children = new Map();
+    for (const task of selected) {
+      const { rootId, selectedAncestor, hasVisibleParent } = resolveWidgetFamily(task.id, parentById, selectedIds);
+      // Iterate in candidate order so the earliest family member fixes the group's position.
+      if (!families.has(rootId)) families.set(rootId, []);
+      const row = { ...task, hasVisibleParent };
+      if (selectedAncestor === null) {
+        families.get(rootId).push(row);
+      } else {
+        if (!children.has(selectedAncestor)) children.set(selectedAncestor, []);
+        children.get(selectedAncestor).push(row);
+      }
+    }
+
+    function flattenBranch(task) {
+      return [task, ...(children.get(task.id) || []).flatMap(flattenBranch)];
+    }
+    return Array.from(families.values()).flatMap(roots => roots.flatMap(flattenBranch));
+  }
+
   function createWidgetSnapshot(taskList, appearance = {}, now = Date.now()) {
     const source = Array.isArray(taskList) ? taskList : [];
-    const titles = new Map(source.map(task => [String(task?.id || ""), String(task?.title || "").trim()]));
+    const sourceById = new Map(source.filter(task => task?.id).map(task => [String(task.id), task]));
+    const parentById = new Map(Array.from(sourceById, ([id, task]) => [
+      id, task.parentId ? String(task.parentId) : null
+    ]));
     const displayTasks = source.map((task, order) => toWidgetTask(
       task,
-      task?.parentId ? titles.get(String(task.parentId)) || "" : "",
+      sourceById.get(parentById.get(String(task?.id)))?.title,
       order
     ));
     latestRevision += 1;
@@ -90,7 +130,7 @@
       revision: latestRevision,
       theme: appearance?.theme === "light" ? "light" : "dark",
       brightness: clampBrightness(appearance?.brightness),
-      tasks: selectWidgetTasks(displayTasks, now, 5)
+      tasks: groupWidgetTasks(selectWidgetTasks(displayTasks, now, 5), parentById)
     };
   }
 

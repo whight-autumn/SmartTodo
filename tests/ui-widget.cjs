@@ -13,6 +13,7 @@ const { clampWidgetBounds } = require("../src/main/widget/widget-window-state.js
 const projectRoot = path.resolve(__dirname, "..");
 const testDataPath = path.join(os.tmpdir(), `smarttodo-widget-${process.pid}`);
 const widgetCapturePath = path.join(os.tmpdir(), "smarttodo-widget-glass.png");
+const hierarchyCaptureDir = process.env.SMARTTODO_WIDGET_HIERARCHY_CAPTURE;
 
 function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -139,7 +140,7 @@ app.whenReady().then(async () => {
         { id: "child-soon", title: "整理季度材料", remarks: "", remindTime: new Date(now + 1800000).toISOString(), priority: "medium", parentId: "parent", done: false, completedAt: null, pinned: false, createdAt: now - 6000, systemMeta: { role: "recurrence-carryover", sourceTaskId: "parent", sourceCycleKey: "W:2026-09-14", sourceCycleEndKey: "W:2026-09-14", missedCount: 1 } },
         { id: "parent", title: "年度计划", remarks: "", remindTime: new Date(now + 2 * 24 * 60 * 60 * 1000).toISOString(), priority: "medium", parentId: null, done: false, completedAt: null, pinned: true, createdAt: now - 5000, recurrence: { type: "weekly", anchorAt: new Date(now + 2 * 24 * 60 * 60 * 1000).toISOString(), activeCycleKey: RecurrenceModel.getCycleKey("weekly", new Date(now)), lastRolledAt: null } },
         { id: "high-long", title: "完成跨设备窗口缩放与超长中文标题在两行以内稳定呈现的企业级兼容性验收", remarks: "", remindTime: null, priority: "high", parentId: null, done: false, completedAt: null, pinned: false, createdAt: now - 4000 },
-        { id: "normal", title: "复盘今日工作", remarks: "", remindTime: null, priority: "medium", parentId: null, done: false, completedAt: null, pinned: false, createdAt: now - 3000 },
+        { id: "normal", title: "复盘今日工作", remarks: "", remindTime: null, priority: "medium", parentId: "done", done: false, completedAt: null, pinned: false, createdAt: now - 3000 },
         { id: "reserve", title: "准备明日清单", remarks: "", remindTime: null, priority: "low", parentId: null, done: false, completedAt: null, pinned: false, createdAt: now - 2000 },
         { id: "done", title: "已完成事项", remarks: "", remindTime: null, priority: "high", parentId: null, done: true, completedAt: now, pinned: false, createdAt: now - 1000 }
       ]));
@@ -174,7 +175,9 @@ app.whenReady().then(async () => {
       const style = getComputedStyle(title);
       return {
         order: [...document.querySelectorAll('.widget-task')].map(row => row.dataset.taskId),
+        branched: [...document.querySelectorAll('.widget-task.is-child')].map(row => row.dataset.taskId),
         parent: document.querySelector('[data-task-id="child-soon"] .widget-task__parent')?.textContent,
+        absentParent: document.querySelector('[data-task-id="normal"] .widget-task__parent')?.textContent,
         recurrence: document.querySelector('[data-task-id="parent"] .widget-task__recurrence')?.textContent,
         carryover: document.querySelector('[data-task-id="child-soon"] .widget-task__carryover')?.textContent,
         titleHeight: title.getBoundingClientRect().height,
@@ -183,8 +186,10 @@ app.whenReady().then(async () => {
         brightness: document.documentElement.style.getPropertyValue('--widget-brightness')
       };
     })()`);
-    assert.deepEqual(initial.order, ["overdue", "child-soon", "parent", "high-long", "normal"]);
+    assert.deepEqual(initial.order, ["overdue", "parent", "child-soon", "high-long", "normal"]);
+    assert.deepEqual(initial.branched, ["child-soon"]);
     assert.equal(initial.parent, "归属 · 年度计划");
+    assert.equal(initial.absentParent, "归属 · 已完成事项");
     assert.match(initial.recurrence, /^每周/);
     assert.equal(initial.carryover, "上期未完成");
     assert.ok(initial.titleHeight <= initial.lineHeight * 2 + 2);
@@ -258,9 +263,11 @@ app.whenReady().then(async () => {
     await mainWindow.webContents.executeJavaScript(`(() => {
       const now = Date.now();
       localStorage.setItem("smart_tasks", JSON.stringify([
+        { id: "timesheet", title: "填写研发工时", priority: "medium", remindTime: new Date(now - 3600000).toISOString(), createdAt: now - 5000 },
+        { id: "automation", title: "自动化测试平台 2.0 功能测试", priority: "high", createdAt: now - 4000 },
         { id: "falcon", title: "Falcon", priority: "low", createdAt: now - 3000 },
         { id: "schematic", title: "集成测试板原理图", parentId: "falcon", priority: "medium", createdAt: now - 2000 },
-        { id: "pcb", title: "集成测试板 PCB 图", parentId: "falcon", priority: "high", createdAt: now - 1000 }
+        { id: "pcb", title: "集成测试板 PCB 图", parentId: "falcon", priority: "high", remindTime: new Date(now + 3600000).toISOString(), createdAt: now - 1000 }
       ]));
       location.reload();
     })()`);
@@ -298,6 +305,27 @@ app.whenReady().then(async () => {
       })()`);
     }
     await assertFalconPriority("high", "高");
+    const group = await widgetWindow.webContents.executeJavaScript(`
+      [...document.querySelectorAll('.widget-task')].map(row => [
+        row.dataset.taskId, row.classList.contains('is-child'), row.querySelector('input').tabIndex
+      ])
+    `);
+    assert.deepEqual(group, [
+      ["timesheet", false, 0], ["falcon", false, 0], ["pcb", true, 0],
+      ["schematic", true, 0], ["automation", false, 0]
+    ]);
+    if (hierarchyCaptureDir) {
+      for (const theme of ["dark", "light"]) {
+        await waitFor(widgetWindow, `document.documentElement.dataset.theme === '${theme}'`);
+        const image = await widgetWindow.webContents.capturePage();
+        const filename = path.join(hierarchyCaptureDir, `widget-hierarchy-${theme}.png`);
+        fs.writeFileSync(filename, image.toPNG());
+        assert.ok(fs.statSync(filename).size > 8 * 1024);
+        if (theme === "dark") {
+          await mainWindow.webContents.executeJavaScript("document.getElementById('theme-toggle').click()");
+        }
+      }
+    }
     await setPcbPriority("low");
     await assertFalconPriority("medium", "中");
     await setPcbPriority("high");

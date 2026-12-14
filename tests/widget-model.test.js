@@ -44,8 +44,85 @@ test("snapshot contains only display fields and resolves a child parent title", 
   assert.equal(snapshot.theme, "dark");
   assert.equal(snapshot.brightness, 95);
   assert.equal(snapshot.tasks.find(item => item.id === "child").parentTitle, "年度计划");
+  assert.equal(snapshot.tasks.find(item => item.id === "child").hasVisibleParent, true);
+  assert.ok(snapshot.tasks.every(item => !Object.hasOwn(item, "parentId")));
   assert.equal(Object.hasOwn(snapshot.tasks[0], "remarks"), false);
   assert.equal(Object.hasOwn(snapshot.tasks[0], "attachments"), false);
+});
+
+test("groups the five selected rows at the best family rank, with parents before children", () => {
+  const source = [
+    task("timesheet", { remindTime: new Date(NOW - 1000).toISOString() }),
+    task("pcb", { parentId: "falcon", remindTime: new Date(NOW + 3600000).toISOString() }),
+    task("schematic", { parentId: "falcon", priority: "high" }),
+    task("automation", { priority: "high" }),
+    task("falcon", { priority: "high" }),
+    task("reserve")
+  ];
+  const selected = selectWidgetTasks(source, NOW);
+  const snapshot = createWidgetSnapshot(source, {}, NOW);
+  assert.deepEqual(snapshot.tasks.map(item => item.id), ["timesheet", "falcon", "pcb", "schematic", "automation"]);
+  assert.deepEqual(new Set(snapshot.tasks.map(item => item.id)), new Set(selected.map(item => item.id)));
+  assert.deepEqual(snapshot.tasks.map(item => item.hasVisibleParent), [false, false, true, true, false]);
+});
+
+test("keeps a child's known parent title when the parent misses the cut or is done", () => {
+  const source = [
+    task("urgent", { parentId: "deferred", remindTime: new Date(NOW - 1).toISOString() }),
+    task("watch", { parentId: "completed", pinned: true }),
+    task("other-a", { priority: "high" }),
+    task("other-b", { priority: "high" }),
+    task("other-c", { priority: "high" }),
+    task("deferred", { title: "待处理的主任务" }),
+    task("completed", { title: "已完成的主任务", done: true })
+  ];
+  const { tasks } = createWidgetSnapshot(source, {}, NOW);
+  assert.deepEqual(tasks.map(item => item.id), ["urgent", "watch", "other-a", "other-b", "other-c"]);
+  assert.deepEqual(tasks.slice(0, 2).map(item => [item.parentTitle, item.hasVisibleParent]), [
+    ["待处理的主任务", false],
+    ["已完成的主任务", false]
+  ]);
+});
+
+test("uses parent IDs rather than titles for separate task families", () => {
+  const { tasks } = createWidgetSnapshot([
+    task("first-child", { parentId: "first", pinned: true }),
+    task("second-child", { parentId: "second", priority: "high" }),
+    task("second", { title: "同名" }),
+    task("first", { title: "同名" })
+  ], {}, NOW);
+  assert.deepEqual(tasks.map(item => item.id), ["first", "first-child", "second", "second-child"]);
+});
+
+test("keeps selected ancestors ahead but never draws a branch across a missing intermediate row", () => {
+  const source = [
+    task("grandchild", { parentId: "middle", pinned: true }),
+    task("unrelated", { priority: "high" }),
+    task("root", { priority: "high" }),
+    task("middle", { parentId: "root", done: true })
+  ];
+  const { tasks } = createWidgetSnapshot(source, {}, NOW);
+  assert.deepEqual(tasks.map(item => item.id), ["root", "grandchild", "unrelated"]);
+  assert.equal(tasks[1].parentTitle, "middle");
+  assert.equal(tasks[1].hasVisibleParent, false);
+
+  source.at(-1).done = false;
+  const full = createWidgetSnapshot(source, {}, NOW).tasks;
+  assert.deepEqual(full.map(item => item.id), ["root", "middle", "grandchild", "unrelated"]);
+  assert.deepEqual(full.map(item => item.hasVisibleParent), [false, true, true, false]);
+});
+
+test("invalid parents and cycles cannot produce branches", () => {
+  const { tasks } = createWidgetSnapshot([
+    task("loop-a", { parentId: "loop-b" }),
+    task("orphan", { parentId: "missing" }),
+    task("loop-b", { parentId: "loop-a" }),
+    task("self", { parentId: "self" }),
+    task("attached-to-cycle", { parentId: "loop-b" })
+  ], {}, NOW);
+  assert.deepEqual(tasks.map(item => item.id), ["loop-a", "orphan", "loop-b", "self", "attached-to-cycle"]);
+  assert.ok(tasks.every(item => item.hasVisibleParent === false));
+  assert.equal(tasks[1].parentTitle, "");
 });
 
 test("snapshot exposes labels but not writable recurrence metadata", () => {
@@ -83,11 +160,17 @@ test("normalizes malformed snapshots without accepting writable task data", () =
     revision: 2,
     theme: "light",
     brightness: 500,
-    tasks: [{ id: "safe", title: "保留", done: false, remarks: "不得进入任务笺" }]
+    tasks: [
+      { id: "safe", title: "保留", done: false, remarks: "不得进入任务笺" },
+      { id: "string", title: "旧值", parentTitle: "保留", hasVisibleParent: "true" },
+      { id: "child", title: "子任务", parentTitle: "保留", hasVisibleParent: true, parentId: "safe" }
+    ]
   });
   assert.equal(normalized.brightness, 125);
   assert.equal(normalized.tasks[0].title, "保留");
   assert.equal(Object.hasOwn(normalized.tasks[0], "remarks"), false);
+  assert.deepEqual(normalized.tasks.map(item => item.hasVisibleParent), [false, false, true]);
+  assert.equal(Object.hasOwn(normalized.tasks[2], "parentId"), false);
 });
 
 test("formats overdue, due-soon and invalid reminders", () => {

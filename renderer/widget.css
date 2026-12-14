@@ -186,10 +186,11 @@ button, input, a, [role="button"] {
   left: 5px;
   width: 7px;
   height: 9px;
-  border-bottom: 1px solid var(--line-strong);
-  border-left: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--branch-color);
+  border-left: 1px solid var(--branch-color);
   content: "";
   transform: translateY(-70%);
+  --branch-color: color-mix(in srgb, var(--text-muted) 55%, transparent);
 }
 .widget-task[data-attention="overdue"] { background: color-mix(in srgb, var(--danger-soft) 24%, transparent); }
 .widget-task.is-completing { opacity: 0; transform: translateX(8px); }
