@@ -343,8 +343,13 @@ function publishTaskWidgetSnapshot() {
   if (!window.desktop?.publishTaskWidgetSnapshot) return Promise.resolve(false);
   const theme = document.documentElement.getAttribute("data-theme") || "dark";
   const brightness = uiAppearance.resolveBrightness(els.brightnessSlider.value).value;
+  refreshTaskIndex();
+  const displayTasks = taskModel.sortTasks(tasks, taskIndex.effectiveById).map(task => ({
+    ...task,
+    priority: taskIndex.effectiveById.get(task.id)
+  }));
   return window.desktop.publishTaskWidgetSnapshot(
-    widgetModel.createWidgetSnapshot(taskModel.sortTasks(tasks), { theme, brightness })
+    widgetModel.createWidgetSnapshot(displayTasks, { theme, brightness })
   ).catch(() => false);
 }
 
@@ -412,17 +417,9 @@ function getMainTasks() {
   return tasks.filter(task => !task.parentId && !task.done);
 }
 
-function getActiveTaskSet() {
-  return taskModel.getVisibleTaskIds(tasks, currentFilter, Date.now());
-}
-
-function sortTasksForDisplay(list) {
-  return taskModel.sortTasks(list);
-}
-
 const icon = (name, label = "") => iconUtils.iconMarkup(name, label ? { label } : {});
 
-function getTaskMeta(task) {
+function getTaskMeta(task, priority) {
   const dueText = getRemindText(task);
   const recurrenceLabel = recurrenceModel.formatRecurrenceLabel(task.recurrence);
   const carryoverLabel = task.systemMeta?.role === "recurrence-carryover"
@@ -460,7 +457,7 @@ function getTaskMeta(task) {
   return `
     <span class="task-meta-chip task-type-tag">类型：${typeLabel}</span>
     ${timeBadge}
-    <span class="task-meta-chip priority-badge priority-${task.priority}">优先级：${PRIORITY_LABELS[task.priority] || "中"}</span>
+    <span class="task-meta-chip priority-badge priority-${priority}">优先级：${PRIORITY_LABELS[priority]}</span>
     ${recurrenceLabel
       ? `<span class="task-meta-chip task-recurrence-tag">${escapeHTML(recurrenceLabel)}</span>`
       : ""}
@@ -472,13 +469,14 @@ function getTaskMeta(task) {
 }
 
 function renderParentOptions() {
+  refreshTaskIndex();
   const selected = els.parent.value;
-  const mains = sortTasksForDisplay(getMainTasks());
+  const mains = taskModel.sortTasks(getMainTasks(), taskIndex.effectiveById);
   els.parent.innerHTML = `<option value="">— 请选择一个主任务 —</option>`;
   mains.forEach(task => {
     const op = document.createElement("option");
     op.value = task.id;
-    op.textContent = `[${task.done ? "已完成" : "进行中"}][${PRIORITY_LABELS[task.priority]}] ${task.title}`;
+    op.textContent = `[进行中][${PRIORITY_LABELS[taskIndex.effectiveById.get(task.id)]}] ${task.title}`;
     els.parent.appendChild(op);
   });
   if (mains.some(task => task.id === selected)) els.parent.value = selected;
@@ -770,6 +768,7 @@ function hydrateTaskAttachmentPreviews() {
 
 
 function createTaskItem(task, depth, archive = false, visibleSet = null) {
+  const priority = taskIndex.effectiveById.get(task.id);
   const li = document.createElement("li");
   li.className = "task-item task-row task-chapter"
     + (task.done ? " task-done" : "")
@@ -777,7 +776,7 @@ function createTaskItem(task, depth, archive = false, visibleSet = null) {
     + (archive ? " archive-item" : "");
   li.dataset.id = task.id;
   li.dataset.depth = String(depth);
-  li.dataset.priority = task.priority;
+  li.dataset.priority = priority;
   const children = taskIndex.childrenByParent.get(task.id) || [];
   const hasChildren = children.some(child => !visibleSet || visibleSet.has(child.id));
   const collapsed = currentFilter === "attention" ? false : !!collapsedMap[task.id];
@@ -799,12 +798,13 @@ function createTaskItem(task, depth, archive = false, visibleSet = null) {
   const archiveAction = archive
     ? `<button class="task-btn undo-complete" title="撤销完成" data-action="undo-complete">${icon("undo")}<span>撤销</span></button>`
     : "";
-  const priorityHtml = "<select class=\"task-btn priority-select priority-" + task.priority
-    + "\" title=\"修改优先级\" data-action=\"change-priority\">"
-    + "<option value=\"high\" " + (task.priority === "high" ? "selected" : "") + ">高</option>"
-    + "<option value=\"medium\" " + (task.priority === "medium" ? "selected" : "") + ">中</option>"
-    + "<option value=\"low\" " + (task.priority === "low" ? "selected" : "") + ">低</option>"
-    + "</select>";
+  const priorityHtml = taskIndex.inheritedIds.has(task.id)
+    ? `<span class="task-priority-inherited" title="由未完成子任务的最高优先级决定">随子任务 · ${PRIORITY_LABELS[priority]}</span>`
+    : `<select class="task-btn priority-select priority-${priority}" title="修改优先级" data-action="change-priority">
+        <option value="high" ${priority === "high" ? "selected" : ""}>高</option>
+        <option value="medium" ${priority === "medium" ? "selected" : ""}>中</option>
+        <option value="low" ${priority === "low" ? "selected" : ""}>低</option>
+      </select>`;
   const remarksHtml = task.remarks
     ? "<div class=\"task-note-preview\">" + noteUtils.linkifyNote(task.remarks) + "</div>"
     : "";
@@ -821,7 +821,7 @@ function createTaskItem(task, depth, archive = false, visibleSet = null) {
     <div class="task-content task-row__content">
       <div class="task-row__heading"><span class="task-title">${escapeHTML(task.title)}</span></div>
       ${parentHtml}${remarksHtml}${attachmentsHtml}
-      <div class="task-row__meta task-meta">${getTaskMeta(task)}</div>
+      <div class="task-row__meta task-meta">${getTaskMeta(task, priority)}</div>
     </div>
     <div class="task-row__actions task-actions">${collapseHtml}${addSubHtml}${priorityHtml}
       ${archiveAction}${editNoteHtml}${pinHtml}
@@ -839,7 +839,7 @@ function getTaskRows(visibleSet) {
   // An undone child must remain visible even when its parent is archived.
   const roots = taskModel.sortTasks(tasks.filter(task => !task.done
     && (!task.parentId || !taskIndex.byId.has(task.parentId)
-      || taskIndex.byId.get(task.parentId).done)));
+      || taskIndex.byId.get(task.parentId).done)), taskIndex.effectiveById);
   const stack = roots.reverse().map(task => ({ task, depth: 0, archive: false }));
   const rows = [];
   const visited = new Set();
@@ -857,8 +857,8 @@ function getTaskRows(visibleSet) {
   return rows;
 }
 
-function updateFilterCounts() {
-  const counts = taskModel.getTaskFilterCounts(tasks, Date.now());
+function updateFilterCounts(now) {
+  const counts = taskModel.getTaskFilterCounts(tasks, now, taskIndex.effectiveById);
   document.querySelectorAll("[data-filter-count]").forEach(element => {
     element.textContent = String(counts[element.dataset.filterCount] || 0);
   });
@@ -866,22 +866,24 @@ function updateFilterCounts() {
 
 function renderTasks() {
   const before = motionSystem.capturePositions(els.list.querySelectorAll(".task-row[data-id]"));
-  updateFilterCounts();
   refreshTaskIndex();
-  const visibleSet = getActiveTaskSet();
+  const now = Date.now();
+  updateFilterCounts(now);
+  const visibleSet = taskModel.getVisibleTaskIds(tasks, currentFilter, now, taskIndex.effectiveById);
   const rows = getTaskRows(visibleSet);
   const active = document.activeElement;
   const focusedRow = active?.closest(".task-item");
   const focusedId = focusedRow?.dataset.id;
   const focusedAction = active?.dataset.action;
   const wanted = new Set();
-  const minute = Math.floor(Date.now() / 60000);
+  const minute = Math.floor(now / 60000);
   const nodes = rows.slice(0, visibleTaskLimit).map(({ task, depth, archive }) => {
     wanted.add(task.id);
     const children = taskIndex.childrenByParent.get(task.id) || [];
     const hasChildren = children.some(child => visibleSet.has(child.id));
     const signature = JSON.stringify([
       task, depth, archive, currentFilter, !!collapsedMap[task.id], hasChildren,
+      taskIndex.effectiveById.get(task.id), taskIndex.inheritedIds.has(task.id),
       taskIndex.byId.get(task.parentId)?.title || "", minute
     ]);
     let cached = taskRowCache.get(task.id);
@@ -1529,8 +1531,11 @@ els.list.addEventListener("change", event => {
     if (event.target.checked) showToast(`完成「${task.title}」`, "success");
     renderParentOptions();
   } else if (action === "change-priority") {
+    refreshTaskIndex();
+    if (taskIndex.inheritedIds.has(task.id)) return;
     task.priority = event.target.value;
     saveTasks();
+    renderParentOptions();
     queueTaskRender();
   }
 });

@@ -254,6 +254,68 @@ app.whenReady().then(async () => {
     }
     widgetWindow.webContents.setZoomFactor(1);
 
+    const priorityFixtureLoaded = once(mainWindow.webContents, "did-finish-load");
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const now = Date.now();
+      localStorage.setItem("smart_tasks", JSON.stringify([
+        { id: "falcon", title: "Falcon", priority: "low", createdAt: now - 3000 },
+        { id: "schematic", title: "集成测试板原理图", parentId: "falcon", priority: "medium", createdAt: now - 2000 },
+        { id: "pcb", title: "集成测试板 PCB 图", parentId: "falcon", priority: "high", createdAt: now - 1000 }
+      ]));
+      location.reload();
+    })()`);
+    await priorityFixtureLoaded;
+    const widgetReloaded = once(widgetWindow.webContents, "did-finish-load");
+    widgetWindow.reload();
+    await widgetReloaded;
+
+    async function assertFalconPriority(priority, label, inherited = true) {
+      await waitFor(mainWindow, `document.querySelector('[data-id="falcon"]')?.dataset.priority === '${priority}'`);
+      await waitFor(widgetWindow, `document.querySelector('[data-task-id="falcon"]')?.dataset.priority === '${priority}'`);
+      const state = await mainWindow.webContents.executeJavaScript(`(() => {
+        const row = document.querySelector('[data-id="falcon"]');
+        return {
+          badge: row.querySelector('.priority-badge').textContent,
+          followLabel: row.querySelector('.task-priority-inherited')?.textContent || "",
+          manualControl: row.querySelector('[data-action="change-priority"]')?.value || "",
+          parentOption: document.querySelector('#task-parent option[value="falcon"]').textContent,
+          stored: JSON.parse(localStorage.getItem("smart_tasks")).find(task => task.id === "falcon").priority
+        };
+      })()`);
+      assert.deepEqual(state, {
+        badge: `优先级：${label}`,
+        followLabel: inherited ? `随子任务 · ${label}` : "",
+        manualControl: inherited ? "" : priority,
+        parentOption: `[进行中][${label}] Falcon`,
+        stored: "low"
+      });
+    }
+    async function setPcbPriority(priority) {
+      await mainWindow.webContents.executeJavaScript(`(() => {
+        const control = document.querySelector('[data-id="pcb"] [data-action="change-priority"]');
+        control.value = '${priority}';
+        control.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    }
+    await assertFalconPriority("high", "高");
+    await setPcbPriority("low");
+    await assertFalconPriority("medium", "中");
+    await setPcbPriority("high");
+    await assertFalconPriority("high", "高");
+    await widgetWindow.webContents.executeJavaScript(`document.querySelector('[data-task-id="pcb"] input').click()`);
+    await assertFalconPriority("medium", "中");
+    await mainWindow.webContents.executeJavaScript(`document.querySelector('[data-filter="completed"]').click()`);
+    await waitFor(mainWindow, `!!document.querySelector('[data-id="pcb"] [data-action="undo-complete"]')`);
+    await mainWindow.webContents.executeJavaScript(`document.querySelector('[data-id="pcb"] [data-action="undo-complete"]').click()`);
+    await mainWindow.webContents.executeJavaScript(`document.querySelector('[data-filter="active"]').click()`);
+    await assertFalconPriority("high", "高");
+    await widgetWindow.webContents.executeJavaScript(`document.querySelector('[data-task-id="pcb"] input').click()`);
+    await assertFalconPriority("medium", "中");
+    await mainWindow.webContents.executeJavaScript(`document.querySelector('[data-id="schematic"] [data-action="delete"]').click()`);
+    await waitFor(mainWindow, "document.getElementById('confirm-dialog').open");
+    await mainWindow.webContents.executeJavaScript("document.getElementById('confirm-accept').click()");
+    await assertFalconPriority("low", "低", false);
+
     await widgetWindow.webContents.executeJavaScript(`document.getElementById("widget-open-main").click()`);
     await wait(180);
     assert.equal(BrowserWindow.getFocusedWindow()?.id, mainWindow.id);

@@ -264,6 +264,15 @@
 .task-btn:hover { color: var(--accent-strong); border-color: var(--jade-2); background: var(--accent-soft); }
 .task-btn.delete:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
 .task-btn.pin.active { color: var(--amber); border-color: var(--amber); }
+.task-priority-inherited {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding-inline: 7px;
+  color: var(--text-muted);
+  font-size: .72rem;
+  white-space: nowrap;
+}
 .priority-select { color: var(--text-secondary); background: var(--surface); }
 .task-title, .task-note-preview, .task-attachment-name, .task-note-attachment-name,
 .note-link, .md-content { overflow-wrap: anywhere; }
