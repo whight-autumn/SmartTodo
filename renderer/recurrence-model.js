@@ -134,6 +134,16 @@
     };
   }
 
+  function createEditedRecurrence(type, anchorAt, now = Date.now()) {
+    const next = createRecurrence(type, anchorAt);
+    if (next.type === "none") return next;
+    const currentCycle = getCycleKey(next.type, now);
+    if (getCycleDistance(next.type, next.activeCycleKey, currentCycle) > 0) {
+      next.activeCycleKey = currentCycle;
+    }
+    return next;
+  }
+
   function normalizeRecurrence(value, remindTime = null) {
     if (!value || typeof value !== "object") return emptyRecurrence();
     const type = normalizeType(value.type);
@@ -223,6 +233,7 @@
     BOUNDARY_HOUR,
     normalizeRecurrence,
     createRecurrence,
+    createEditedRecurrence,
     getCycleKey,
     getCycleDistance,
     offsetCycleKey,

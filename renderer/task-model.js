@@ -16,6 +16,8 @@
   const MAX_TASK_ATTACHMENTS = 10;
   const MAX_TASK_ATTACHMENT_BYTES = 20 * 1024 * 1024;
   const TASK_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+  const TASK_RECURRENCE_TYPES = new Set(["none", "daily", "weekly", "monthly", "yearly"]);
+  const TASK_EDIT_FIELDS = ["title", "remarks", "priority", "parentId", "remindTime", "recurrenceType", "attachments"];
 
   function normalizePriority(priority) {
     return typeof priority === "string" && Object.hasOwn(PRIORITY_WEIGHT, priority)
@@ -120,6 +122,104 @@
       changed,
       task: { ...task, remarks, attachments, updatedAt: changed ? now : (Number(task.updatedAt) || null) }
     };
+  }
+
+  function parseTaskReminder(value) {
+    if (value == null || value === "") return null;
+    if (typeof value !== "string") return undefined;
+    const time = new Date(value);
+    return Number.isFinite(time.getTime()) ? time.toISOString() : undefined;
+  }
+
+  function getTaskEditValues(task) {
+    const remindTime = task.remindTime ?? null;
+    const recurrence = recurrenceModel.normalizeRecurrence(task.recurrence, remindTime);
+    return {
+      title: String(task.title || ""),
+      remarks: String(task.remarks || ""),
+      priority: normalizePriority(task.priority),
+      parentId: task.parentId || null,
+      remindTime,
+      recurrenceType: recurrence.type,
+      recurrence,
+      attachments: (task.attachments || []).map(normalizeAttachment).filter(Boolean)
+    };
+  }
+
+  function getTaskEditParentChoices(taskList, taskId) {
+    const counts = new Map();
+    for (const task of taskList) counts.set(task.id, (counts.get(task.id) || 0) + 1);
+    // A unique root has no ancestry and therefore cannot be a descendant.
+    return taskList.filter(task => task.id !== taskId && counts.get(task.id) === 1 && !task.done && !task.parentId
+      && task.systemMeta?.role !== "recurrence-carryover");
+  }
+
+  function planTaskEdit(taskList, taskId, baseline, changes, now = Date.now()) {
+    const fail = (field, message) => ({ ok: false, field, message });
+    const matches = taskList.filter(item => item.id === taskId);
+    if (matches.length !== 1) return fail(null, "任务已不存在或无法唯一识别。");
+    const task = matches[0];
+    const current = getTaskEditValues(task);
+    const next = {};
+    const equal = (first, second) => JSON.stringify(first) === JSON.stringify(second);
+    for (const field of TASK_EDIT_FIELDS) {
+      if (!Object.hasOwn(changes, field)) continue;
+      let value = changes[field];
+      if (field === "title") value = String(value ?? "").trim();
+      if (field === "parentId") value = value || null;
+      if (field === "remindTime") value = parseTaskReminder(value);
+      if (equal(value, baseline[field])) continue;
+      if (!equal(current[field], baseline[field]) && !equal(value, current[field])) {
+        return fail(field, "该字段在编辑期间已更新，请重新打开任务并确认。");
+      }
+      if (!equal(value, current[field])) next[field] = value;
+    }
+
+    if (next.title === "") return fail("title", "请输入任务名称。");
+    if (Object.hasOwn(next, "priority") && !Object.hasOwn(PRIORITY_WEIGHT, next.priority)) {
+      return fail("priority", "请选择有效的优先级。");
+    }
+    const parentId = Object.hasOwn(next, "parentId") ? next.parentId : current.parentId;
+    if (Object.hasOwn(next, "parentId")) {
+      if (task.systemMeta?.role === "recurrence-carryover") {
+        return fail("parentId", "上期未完成记录保留原归属。");
+      }
+      if (parentId && !getTaskEditParentChoices(taskList, taskId).some(parent => parent.id === parentId)) {
+        return fail("parentId", "请选择一个有效的进行中主任务。");
+      }
+      if (parentId && !current.parentId && taskList.some(item => item.parentId === taskId)) {
+        return fail("parentId", "请先调整下级任务的归属，再转为子任务。");
+      }
+    }
+
+    const planChanged = Object.hasOwn(next, "remindTime") || Object.hasOwn(next, "recurrenceType");
+    const recurrenceType = next.recurrenceType ?? current.recurrenceType;
+    if ((planChanged || Object.hasOwn(next, "parentId")) && parentId && recurrenceType !== "none") {
+      return fail("recurrenceType", "请先选择不重复，再转为子任务。");
+    }
+    if (planChanged) {
+      if (current.remindTime !== baseline.remindTime || !equal(current.recurrence, baseline.recurrence)) {
+        return fail("remindTime", "提醒计划在编辑期间已更新，请重新打开任务并确认。");
+      }
+      const remindTime = Object.hasOwn(next, "remindTime") ? next.remindTime : current.remindTime;
+      if (!TASK_RECURRENCE_TYPES.has(recurrenceType)) return fail("recurrenceType", "请选择有效的重复规则。");
+      if (remindTime === undefined) return fail("remindTime", "请选择有效的提醒时间。");
+      if (recurrenceType !== "none" && !remindTime) {
+        return fail("remindTime", "请为重复任务设置提醒时间。");
+      }
+      next.recurrence = recurrenceModel.createEditedRecurrence(recurrenceType, remindTime, now);
+      delete next.recurrenceType;
+    }
+
+    if (!Object.keys(next).length) return { ok: true, changed: false, task };
+    const updated = { ...task, ...next, updatedAt: now };
+    if (Object.hasOwn(next, "attachments")) {
+      updated.attachments = applyTaskNoteEdit(task, {
+        remarks: updated.remarks,
+        attachments: next.attachments
+      }, now).task.attachments;
+    }
+    return { ok: true, changed: true, task: updated };
   }
 
   function normalizeTasks(rawTasks) {
@@ -453,6 +553,10 @@
     buildAttachmentReferences,
     normalizeSystemMeta,
     applyTaskNoteEdit,
+    parseTaskReminder,
+    getTaskEditValues,
+    getTaskEditParentChoices,
+    planTaskEdit,
     normalizeTasks,
     buildTaskPriorityIndex,
     sortTasks,
