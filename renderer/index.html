@@ -157,23 +157,70 @@
   <dialog id="task-note-dialog" class="settings-dialog task-note-dialog" aria-labelledby="task-note-heading">
     <div class="modal-card dialog-sheet">
       <header class="modal-head dialog-sheet__head">
-        <h3 id="task-note-heading">编辑任务备注</h3>
+        <h3 id="task-note-heading">编辑任务</h3>
       </header>
       <div class="modal-body dialog-sheet__body">
-        <label class="field-label" for="task-note-input">任务备注</label>
-        <textarea id="task-note-input" class="input task-note-input" rows="6" placeholder="记录补充信息，也可以粘贴 HTTP/HTTPS 链接"></textarea>
-        <div class="task-note-attachment-tools">
-          <label class="field-label" for="task-note-file-input">任务附件</label>
-          <input id="task-note-file-input" type="file" multiple hidden>
-          <button id="task-note-file-button" class="btn btn-secondary task-note-upload" type="button" aria-describedby="task-note-limit">
-            <span data-icon="add"></span><span>添加附件</span>
-          </button>
-          <span id="task-note-limit" class="hint">最多 10 个，每个不超过 20MB</span>
-        </div>
-        <ul id="task-note-attachment-list" class="task-note-attachment-list" aria-label="任务附件"></ul>
-        <p id="task-note-status" class="hint task-note-status" role="status" aria-live="polite"></p>
+        <section class="task-edit-section" aria-labelledby="task-edit-basics">
+          <h4 id="task-edit-basics">基本信息</h4>
+          <label class="task-edit-field" for="task-edit-title"><span class="field-label">任务名称</span>
+            <input id="task-edit-title" class="input" type="text" maxlength="100" required>
+          </label>
+          <label class="task-edit-field" for="task-edit-priority"><span id="task-edit-priority-label" class="field-label">优先级</span>
+            <select id="task-edit-priority" class="input task-select" aria-describedby="task-edit-priority-hint">
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </select>
+          </label>
+          <p id="task-edit-priority-hint" class="hint" hidden></p>
+        </section>
+        <section class="task-edit-section" aria-labelledby="task-edit-schedule">
+          <h4 id="task-edit-schedule">归属和提醒</h4>
+          <div class="task-edit-grid">
+            <label class="task-edit-field" for="task-edit-type"><span class="field-label">任务类型</span>
+              <select id="task-edit-type" class="input task-select" aria-describedby="task-edit-relation-hint">
+                <option value="main">主任务</option>
+                <option value="sub">子任务</option>
+              </select>
+            </label>
+            <label id="task-edit-parent-row" class="task-edit-field" for="task-edit-parent" hidden><span class="field-label">所属主任务</span>
+              <select id="task-edit-parent" class="input task-select" aria-describedby="task-edit-relation-hint"></select>
+            </label>
+          </div>
+          <p id="task-edit-relation-hint" class="hint" aria-live="polite" hidden></p>
+          <div class="task-edit-grid">
+            <label class="task-edit-field" for="task-edit-time"><span class="field-label">提醒时间</span>
+              <input id="task-edit-time" class="input" type="datetime-local" aria-describedby="task-edit-schedule-hint">
+            </label>
+            <label class="task-edit-field" for="task-edit-recurrence"><span class="field-label">重复</span>
+              <select id="task-edit-recurrence" class="input task-select" aria-describedby="task-edit-schedule-hint">
+                <option value="none">不重复</option>
+                <option value="daily">每天</option>
+                <option value="weekly">每周</option>
+                <option value="monthly">每月</option>
+                <option value="yearly">每年</option>
+              </select>
+            </label>
+          </div>
+          <p id="task-edit-schedule-hint" class="hint" aria-live="polite" hidden></p>
+        </section>
+        <section class="task-edit-section" aria-labelledby="task-edit-details">
+          <h4 id="task-edit-details">备注与附件</h4>
+          <label class="field-label" for="task-note-input">任务备注</label>
+          <textarea id="task-note-input" class="input task-note-input" rows="3" placeholder="记录补充信息，也可以粘贴 HTTP/HTTPS 链接"></textarea>
+          <div class="task-note-attachment-tools">
+            <label class="field-label" for="task-note-file-input">任务附件</label>
+            <input id="task-note-file-input" type="file" multiple hidden>
+            <button id="task-note-file-button" class="btn btn-secondary task-note-upload" type="button" aria-describedby="task-note-limit">
+              <span data-icon="add"></span><span>添加附件</span>
+            </button>
+            <span id="task-note-limit" class="hint">最多 10 个，每个不超过 20MB</span>
+          </div>
+          <ul id="task-note-attachment-list" class="task-note-attachment-list" aria-label="任务附件"></ul>
+        </section>
       </div>
       <footer class="modal-foot dialog-sheet__foot task-note-actions">
+        <p id="task-note-status" class="hint task-note-status" role="status" aria-live="polite"></p>
         <button id="task-note-cancel" class="btn btn-secondary" type="button">取消</button>
         <button id="task-note-save" class="btn btn-primary" type="button">保存</button>
       </footer>

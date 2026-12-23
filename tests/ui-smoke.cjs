@@ -576,6 +576,12 @@ app.whenReady().then(async () => {
         const originalCompleted = originalCard.querySelector(".task-stamp.completed").innerText;
 
         originalCard.querySelector('[data-action="edit-note"]').click();
+        const editTitle = document.getElementById("task-edit-title");
+        const editTime = document.getElementById("task-edit-time");
+        const editPriority = document.getElementById("task-edit-priority");
+        if (editTitle.value !== originalTask.title || editPriority.value !== originalTask.priority) {
+          throw new Error("任务编辑表单没有载入原值");
+        }
         document.getElementById("task-note-save").click();
         await frames();
         const unchangedTask = JSON.parse(localStorage.getItem("smart_tasks"))
@@ -584,6 +590,12 @@ app.whenReady().then(async () => {
 
         const editableCard = document.querySelector('[data-id="done"]');
         editableCard.querySelector('[data-action="edit-note"]').click();
+        editTitle.value = "  ";
+        document.getElementById("task-note-save").click();
+        const titleError = document.getElementById("task-note-status").textContent;
+        editTitle.value = "修正后的任务标题";
+        editTime.value = "2099-09-15T16:45";
+        editPriority.value = "low";
         document.getElementById("task-note-input").value = "更新后的备注 https://example.com/docs";
         document.getElementById("task-note-save").click();
         await frames();
@@ -630,6 +642,7 @@ app.whenReady().then(async () => {
         const editorMissingStatuses = [...document.querySelectorAll("#task-note-attachment-list .is-unavailable .task-attachment-status")]
           .map(item => item.textContent.trim());
         document.getElementById("task-note-input").value = "这次修改应被取消";
+        editTitle.value = "这次改名也应取消";
         document.querySelector('[data-action="remove-note-attachment"]').click();
         document.getElementById("task-note-cancel").click();
         await frames();
@@ -661,6 +674,10 @@ app.whenReady().then(async () => {
 
         return {
           originalRemarks: originalTask.remarks,
+          titleError,
+          savedTask,
+          originalTask,
+          afterCancelTitle: afterCancelTask.title,
           unchangedUpdatedAt: unchangedTask.updatedAt,
           unchangedDialogOpen,
           savedRemarks,
@@ -1165,6 +1182,14 @@ app.whenReady().then(async () => {
     assert.equal(interactionResult.failure.sendDisabledAfterFailure, true);
     assert.equal(interactionResult.failure.sendDisabledAfterRetype, false);
     assert.equal(noteResult.originalRemarks, "原始备注 https://example.com/old");
+    assert.match(noteResult.titleError, /请输入任务名称/);
+    assert.equal(noteResult.savedTask.title, "修正后的任务标题");
+    assert.equal(noteResult.savedTask.remindTime, new Date(2099, 8, 15, 16, 45).toISOString());
+    assert.equal(noteResult.savedTask.priority, "low");
+    assert.equal(noteResult.savedTask.createdAt, noteResult.originalTask.createdAt);
+    assert.equal(noteResult.savedTask.completedAt, noteResult.originalTask.completedAt);
+    assert.equal(noteResult.savedTask.done, true);
+    assert.equal(noteResult.afterCancelTitle, "修正后的任务标题");
     assert.equal(noteResult.unchangedUpdatedAt, noteResult.originalUpdatedAt);
     assert.equal(noteResult.unchangedDialogOpen, false);
     assert.equal(noteResult.savedRemarks, "更新后的备注 https://example.com/docs");

@@ -223,7 +223,17 @@ const els = {
   aiNewSessionBtn: $("ai-new-session-btn"),
   aiCollapseBtn: $("ai-collapse-btn"),
   noteDialog: $("task-note-dialog"),
-  noteHeading: $("task-note-heading"),
+  editTitle: $("task-edit-title"),
+  editTime: $("task-edit-time"),
+  editPriority: $("task-edit-priority"),
+  editType: $("task-edit-type"),
+  editParent: $("task-edit-parent"),
+  editParentRow: $("task-edit-parent-row"),
+  editRecurrence: $("task-edit-recurrence"),
+  editPriorityLabel: $("task-edit-priority-label"),
+  editPriorityHint: $("task-edit-priority-hint"),
+  editRelationHint: $("task-edit-relation-hint"),
+  editScheduleHint: $("task-edit-schedule-hint"),
   noteInput: $("task-note-input"),
   noteFileInput: $("task-note-file-input"),
   noteFileButton: $("task-note-file-button"),
@@ -323,17 +333,20 @@ function guardReminderTimeDoubleClick(event) {
   if (event.detail > 1) {
     event.preventDefault();
     event.stopPropagation();
-    const value = els.time.value;
-    els.time.blur();
+    const input = event.currentTarget;
+    const value = input.value;
+    input.blur();
     requestAnimationFrame(() => {
-      els.time.value = value;
-      els.time.focus({ preventScroll: true });
+      input.value = value;
+      input.focus({ preventScroll: true });
     });
   }
 }
 
 els.time.addEventListener("mousedown", guardReminderTimeDoubleClick);
 els.time.addEventListener("dblclick", guardReminderTimeDoubleClick);
+els.editTime.addEventListener("mousedown", guardReminderTimeDoubleClick);
+els.editTime.addEventListener("dblclick", guardReminderTimeDoubleClick);
 
 /* ==========================================================
    任务与子任务
@@ -821,7 +834,7 @@ function createTaskItem(task, depth, archive, hasChildren) {
     ? "<div class=\"task-note-preview\">" + noteUtils.linkifyNote(task.remarks) + "</div>"
     : "";
   const attachmentsHtml = renderTaskAttachments(task);
-  const editNoteHtml = `<button class="task-btn edit-note" type="button" title="编辑备注与附件" data-action="edit-note">${icon("note")}<span class="sr-only">编辑备注与附件</span></button>`;
+  const editNoteHtml = `<button class="task-btn edit-note" type="button" title="编辑任务" data-action="edit-note">${icon("note")}<span class="sr-only">编辑任务</span></button>`;
   const pinHtml = !archive
     ? `<button class="task-btn pin${task.pinned ? " active" : ""}" title="${task.pinned ? "取消置顶" : "置顶"}" data-action="pin">${icon("pin")}<span class="sr-only">${task.pinned ? "取消置顶" : "置顶"}</span></button>`
     : "";
@@ -949,13 +962,94 @@ function updateSummary() {
 function createTaskNoteDraft(task) {
   return {
     taskId: task.id,
-    originalRemarks: task.remarks || "",
-    remarks: task.remarks || "",
+    baseline: taskModel.getTaskEditValues(task),
+    reminderInput: formatTaskEditTime(task.remindTime),
     originalAttachments: [...(task.attachments || [])],
     retainedAttachments: [...(task.attachments || [])],
     removedAttachments: [],
     pendingFiles: []
   };
+}
+
+function formatTaskEditTime(value) {
+  const date = new Date(value || "");
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = part => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const taskEditControls = {
+  title: els.editTitle,
+  priority: els.editPriority,
+  parentId: els.editParent,
+  remindTime: els.editTime,
+  recurrenceType: els.editRecurrence,
+  remarks: els.noteInput
+};
+
+function renderTaskEditFields(draft) {
+  refreshTaskIndex();
+  const saved = draft.baseline;
+  els.editTitle.value = saved.title;
+  els.editPriority.value = saved.priority;
+  els.editType.value = saved.parentId ? "sub" : "main";
+  els.editTime.value = draft.reminderInput;
+  els.editRecurrence.value = saved.recurrenceType;
+  els.noteInput.value = saved.remarks;
+  for (const control of Object.values(taskEditControls)) control.removeAttribute("aria-invalid");
+  const parents = taskModel.sortTasks(taskModel.getTaskEditParentChoices(tasks, draft.taskId), taskIndex.effectiveById);
+  els.editParent.replaceChildren(new Option("请选择进行中的主任务", ""));
+  if (saved.parentId && !parents.some(task => task.id === saved.parentId)) {
+    const title = taskIndex.byId.get(saved.parentId)?.title || "原父任务";
+    els.editParent.add(new Option(`${title}（当前归属）`, saved.parentId));
+  }
+  for (const parent of parents) els.editParent.add(new Option(parent.title, parent.id));
+  els.editParent.value = saved.parentId || "";
+}
+
+function updateTaskEditState() {
+  if (!taskNoteDraft) return;
+  refreshTaskIndex();
+  const { taskId, baseline } = taskNoteDraft;
+  const task = taskIndex.byId.get(taskId);
+  const children = taskIndex.childrenByParent.get(taskId) || [];
+  const carryover = task?.systemMeta?.role === "recurrence-carryover";
+  const blocksConversion = !baseline.parentId && children.length > 0;
+  const subtask = els.editType.value === "sub";
+  const inherited = taskIndex.inheritedIds.has(taskId);
+  els.editPriorityLabel.textContent = inherited ? "手动优先级" : "优先级";
+  els.editPriorityHint.textContent = inherited
+    ? `随子任务 · ${PRIORITY_LABELS[taskIndex.effectiveById.get(taskId)]}。没有未完成子任务时使用手动档位。` : "";
+  els.editPriorityHint.hidden = !inherited;
+  els.editType.disabled = taskNoteSavePending || carryover || blocksConversion;
+  els.editParent.disabled = taskNoteSavePending || carryover;
+  els.editParentRow.hidden = !subtask;
+  els.editRecurrence.disabled = taskNoteSavePending || carryover || (subtask && els.editRecurrence.value === "none");
+  els.editTime.disabled = taskNoteSavePending || carryover;
+
+  const oldParent = taskIndex.byId.get(baseline.parentId)?.title || (baseline.parentId ? "原主任务" : "主任务");
+  const newParent = subtask ? taskIndex.byId.get(els.editParent.value) : null;
+  let relation = "";
+  if (carryover) {
+    relation = "上期未完成记录保留原归属与来源。";
+  } else if (blocksConversion) {
+    relation = `已有 ${children.length} 条下级记录。调整它们的归属后，可以把此任务改为子任务。`;
+  } else if ((subtask ? els.editParent.value : "") !== String(baseline.parentId || "")) {
+    relation = `${oldParent} → ${subtask ? newParent?.title || "请选择主任务" : "主任务"}`;
+    if (newParent?.recurrence?.type && newParent.recurrence.type !== "none") {
+      relation += "。此任务将进入新主任务的后续周期。";
+    }
+  }
+  els.editRelationHint.textContent = relation;
+  els.editRelationHint.hidden = !relation;
+
+  const schedule = subtask && els.editRecurrence.value !== "none"
+    ? "请先选择不重复，再转为子任务。"
+    : els.editRecurrence.value !== "none"
+      ? "修改提醒时间或重复规则也会应用于后续周期。"
+      : "";
+  els.editScheduleHint.textContent = schedule;
+  els.editScheduleHint.hidden = !schedule;
 }
 
 function setTaskNoteStatus(message = "", type = "") {
@@ -1071,6 +1165,8 @@ function setTaskNoteSaving(saving) {
     && window.desktop?.rollbackTaskAttachmentChanges
   );
   taskNoteSavePending = saving;
+  els.editTitle.disabled = saving;
+  els.editPriority.disabled = saving;
   els.noteInput.disabled = saving;
   els.noteSave.disabled = saving;
   els.noteCancel.disabled = saving;
@@ -1080,6 +1176,7 @@ function setTaskNoteSaving(saving) {
   els.noteAttachmentList.querySelectorAll("button").forEach(button => {
     button.disabled = saving;
   });
+  updateTaskEditState();
 }
 
 function openTaskNoteDialog(task) {
@@ -1087,19 +1184,18 @@ function openTaskNoteDialog(task) {
   taskNoteDraft = createTaskNoteDraft(task);
   taskNotePreviousFocus = document.activeElement;
   taskNoteReturnTaskId = task.id;
-  els.noteHeading.textContent = `编辑备注：${task.title}`;
-  els.noteInput.value = taskNoteDraft.remarks;
+  renderTaskEditFields(taskNoteDraft);
   els.noteFileInput.value = "";
   renderTaskNoteDraft();
   setTaskNoteSaving(false);
   if (els.noteFileInput.disabled) {
-    setTaskNoteStatus("当前环境不可添加附件，但仍可编辑并保存备注。", "warning");
+    setTaskNoteStatus("当前环境不可添加附件，其他字段可正常保存。", "warning");
   } else {
     setTaskNoteStatus();
   }
   els.noteDialog.showModal();
   motion.animateDialog(els.noteDialog.querySelector(".dialog-sheet"));
-  requestAnimationFrame(() => els.noteInput.focus({ preventScroll: true }));
+  requestAnimationFrame(() => els.editTitle.focus({ preventScroll: true }));
 }
 
 function cancelTaskNoteEdit() {
@@ -1112,19 +1208,39 @@ function cancelTaskNoteEdit() {
 
 async function saveTaskNoteEdit() {
   const draft = taskNoteDraft;
-  if (!draft) return;
+  if (!draft || taskNoteSavePending) return;
   if (retentionCleanupInFlight) {
     setTaskNoteStatus("正在清理附件，请稍后再保存。", "warning");
     return;
   }
-  draft.remarks = els.noteInput.value;
+  for (const control of Object.values(taskEditControls)) control.removeAttribute("aria-invalid");
+  const selectedParent = els.editType.value === "sub" ? els.editParent.value : null;
+  const changes = {
+    title: els.editTitle.value,
+    remarks: els.noteInput.value,
+    priority: els.editPriority.value,
+    parentId: selectedParent,
+    recurrenceType: els.editRecurrence.value
+  };
+  if (els.editTime.value !== draft.reminderInput) changes.remindTime = els.editTime.value;
+  if (els.editTime.validity.badInput) {
+    showTaskEditError({ field: "remindTime", message: "请选择有效的提醒时间。" });
+    return;
+  }
+  if (selectedParent === "") {
+    showTaskEditError({ field: "parentId", message: "请先选择一个主任务。" });
+    return;
+  }
+  const early = taskModel.planTaskEdit(tasks, draft.taskId, draft.baseline, changes);
+  if (!early.ok) {
+    showTaskEditError(early);
+    return;
+  }
   setTaskNoteSaving(true);
   setTaskNoteStatus("正在保存…");
 
   let preparedTransaction = null;
   try {
-    let task = tasks.find(item => item.id === draft.taskId);
-    if (!task) throw new Error("任务已不存在");
     if (draft.originalAttachments.length + draft.pendingFiles.length > ATTACHMENT_LIMIT) {
       throw new Error(`任务原有附件与待添加附件合计不能超过 ${ATTACHMENT_LIMIT} 个`);
     }
@@ -1159,28 +1275,17 @@ async function saveTaskNoteEdit() {
       }
     }
 
-    const removedAttachmentIds = new Set(
-      draft.removedAttachments.map(attachment => attachment.id)
-    );
-    const retainedAttachments = draft.originalAttachments
-      .filter(attachment => !removedAttachmentIds.has(attachment.id));
-
-    task = tasks.find(item => item.id === draft.taskId);
-    if (!task) throw new Error("任务已不存在");
-    const editResult = taskModel.applyTaskNoteEdit(task, {
-      remarks: draft.remarks,
-      attachments: [
-        ...retainedAttachments,
-        ...prepared.attachments
-      ]
-    });
+    if (draft.removedAttachments.length || draft.pendingFiles.length) {
+      changes.attachments = [...draft.retainedAttachments, ...prepared.attachments];
+    }
+    const editResult = taskModel.planTaskEdit(tasks, draft.taskId, draft.baseline, changes);
+    if (!editResult.ok) {
+      throw Object.assign(new Error(editResult.message), { field: editResult.field });
+    }
 
     if (editResult.changed) {
       const nextTasks = tasks.map(item => item.id === draft.taskId ? editResult.task : item);
-      saveJSON(STORAGE_KEYS.tasks, nextTasks);
-      tasks = nextTasks;
-      taskIndexDirty = true;
-      queueTaskRender();
+      persistTaskRecords(nextTasks);
     }
 
     const failedCleanupStorageNames = new Set();
@@ -1202,11 +1307,12 @@ async function saveTaskNoteEdit() {
       }
     }
     releaseTaskNoteDraftPreviews(draft);
+    if (editResult.changed) refreshEditedTaskViews();
 
     if (failedCleanupStorageNames.size || cleanupFailureMessage) {
-      const synchronizedTask = editResult.changed ? editResult.task : task;
+      const synchronizedTask = tasks.find(item => item.id === draft.taskId) || editResult.task;
       taskNoteDraft = createTaskNoteDraft(synchronizedTask);
-      els.noteInput.value = taskNoteDraft.remarks;
+      renderTaskEditFields(taskNoteDraft);
       els.noteFileInput.value = "";
       renderTaskNoteDraft();
       setTaskNoteSaving(false);
@@ -1234,9 +1340,33 @@ async function saveTaskNoteEdit() {
         failureMessage += `；回滚失败：${rollbackError?.message || "未知错误"}`;
       }
     }
-    setTaskNoteStatus(`保存失败：${failureMessage}`, "error");
+    setTaskNoteSaving(false);
+    showTaskEditError({ field: error?.field, message: `保存失败：${failureMessage}` });
   } finally {
     if (taskNoteDraft === draft) setTaskNoteSaving(false);
+  }
+}
+
+function showTaskEditError({ field, message }) {
+  const control = taskEditControls[field] || (field === "attachments" ? els.noteFileButton : null);
+  if (control && !control.disabled) {
+    control.setAttribute("aria-invalid", "true");
+    control.setAttribute("aria-errormessage", "task-note-status");
+    control.focus();
+  }
+  setTaskNoteStatus(message, "error");
+}
+
+function refreshEditedTaskViews() {
+  renderParentOptions();
+  queueTaskRender();
+  if (widgetPublishingReady) void publishTaskWidgetSnapshot();
+  scheduleNextRecurrenceBoundary();
+  try {
+    reconcileReminderFingerprints();
+    checkReminders();
+  } catch (error) {
+    console.warn("任务已保存，提醒状态将在下次检查时同步。", error);
   }
 }
 
@@ -1337,17 +1467,24 @@ window.addEventListener("beforeunload", () => {
 
 els.noteCancel.addEventListener("click", cancelTaskNoteEdit);
 els.noteSave.addEventListener("click", saveTaskNoteEdit);
+els.noteDialog.addEventListener("input", event => event.target.removeAttribute("aria-invalid"));
+els.noteDialog.addEventListener("change", updateTaskEditState);
 els.noteDialog.addEventListener("cancel", event => {
   event.preventDefault();
   if (taskNoteSavePending) return;
   cancelTaskNoteEdit();
 });
 els.noteDialog.addEventListener("close", () => {
-  const fallback = document.querySelector(`[data-id="${CSS.escape(taskNoteReturnTaskId || "")}"] [data-action="edit-note"]`)
-    || els.title;
-  const target = taskNotePreviousFocus?.isConnected ? taskNotePreviousFocus : fallback;
+  const taskId = CSS.escape(taskNoteReturnTaskId || "");
+  const previous = taskNotePreviousFocus;
   taskNotePreviousFocus = null;
-  target.focus({ preventScroll: true });
+  requestAnimationFrame(() => {
+    if (document.querySelector("dialog[open]")) return;
+    const taskControl = els.list.querySelector(`[data-id="${taskId}"] [data-action="edit-note"]`);
+    const filter = document.querySelector('.filter-btn[aria-pressed="true"]');
+    const target = taskControl || (previous?.isConnected && previous.closest(".task-row") ? previous : filter || els.title);
+    target.focus({ preventScroll: true });
+  });
 });
 
 function findTaskFromEvent(event) {
@@ -1584,16 +1721,12 @@ els.form.addEventListener("submit", e => {
     return;
   }
 
-  let remindTime = null;
-  if (timeRaw) {
-    const d = new Date(timeRaw);
-    if (Number.isNaN(d.getTime())) {
-      setReminderValidation("请选择有效的提醒时间");
-      els.time.focus({ preventScroll: true });
-      showToast("请选择有效的提醒时间", "warning");
-      return;
-    }
-    remindTime = d.toISOString();
+  const remindTime = taskModel.parseTaskReminder(timeRaw);
+  if (remindTime === undefined) {
+    setReminderValidation("请选择有效的提醒时间");
+    els.time.focus({ preventScroll: true });
+    showToast("请选择有效的提醒时间", "warning");
+    return;
   }
 
   if (recurrenceType !== "none" && !remindTime) {
