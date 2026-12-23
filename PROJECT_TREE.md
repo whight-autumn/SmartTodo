@@ -1,6 +1,6 @@
 # PROJECT_TREE — SmartTodo
 
-最后更新 2026-12-14 | 对应发布版本 v1.7.0 | 工程宪章 EC v1.4.0 | 维护者 Agent + 使用者
+最后更新 2026-12-23 | 对应发布版本 v1.7.0 | 工程宪章 EC v1.4.0 | 维护者 Agent + 使用者
 
 ## 1. 目录骨架
 
@@ -76,6 +76,7 @@ main.js
 | 安全启动 | `main.js:90 createMainWindow()` 之前由 `src/main/paths/main-paths.js:19 resolveRuntimeDataPath()` 调用 `src/main/runtime/runtime-data-manager.js:395 performPendingMigration()` | 每次进程取得单实例锁 | 无可靠原数据或恢复状态无法保存时停止启动，不打开空配置 |
 | 数据目录迁移 | renderer 设置 → `window.desktop.chooseDataDirectory()` → `app-settings-ipc.js:33 registerAppSettingsIpc()` → `queueMigration()` → 可见重启 → `performPendingMigration()` | 用户选择空目录并确认迁移 | 返回固定错误类别；原目录保持活动，可能保留安全副本 |
 | 附件保存 | `renderer/app.js` → main preload → `task-attachment-ipc.js:108 registerTaskAttachmentIpc()` → store `prepareChanges/commitChanges/rollbackChanges` | 保存带附件的任务 | 保存失败回滚新导入，不删除旧有效附件 |
+| 完整任务编辑 | `renderer/index.html` 对话框 → `renderer/app.js` → `renderer/task-model.js` 的 `planTaskEdit()` → 附件事务、任务持久化及刷新 | 保存任务字段、归属、提醒和附件 | 保存前基于最新记录再次校验，仅合并明确编辑的字段 |
 | 任务笺同步 | `renderer/app.js` 发布脱敏快照 → `widget-ipc.js:44 registerWidgetIpc()` → widget preload → `renderer/widget.js` | 任务、主题或亮度变化 | 非法发送者/字段被拒绝；完成超时或保存失败恢复原任务状态 |
 | 自启动 | 设置中心 → main preload → settings IPC → `login-startup.js:30 writeAutoStartState()` → Electron login item API → 权威回读 | Windows 用户切换开机启动 | OS 拒绝时界面显示实际关闭；非 Windows 显示不可用 |
 | 周期刷新 | `renderer/app.js` → `RecurrenceModel` / `TaskModel` → localStorage → 任务笺快照/本地通知 | 启动、04:00 边界或任务变化 | 无效周期降级为一次性；历史任务字段保持兼容 |
@@ -136,6 +137,7 @@ localStorage 当前关键键：`smart_tasks`、`deepseek_api_key`、`deepseek_ch
 | 文件职责索引 | 参考文档 | 精确定位正式文件与测试分组 | `docs/reference/文件说明.md` |
 | 结构治理冒烟 | 归档验证脚本 | 复验新路径、旧根文件清零与本地产物清理结果 | `python docs/99_archive/smoke/2026-10-16-v1.5.0/smoke_structure_paths.py` |
 | 任务笺父子分组冒烟 | 归档验证脚本 | 复验优先级计算、任务笺选取与实际双窗口联动 | `python docs/99_archive/smoke/2026-12-14-v1.6.0/smoke_widget_task_hierarchy.py` |
+| 完整任务编辑冒烟 | 归档验证脚本 | 复验任务编辑、周期校验和真实双窗口保存 | `python docs/99_archive/smoke/2026-12-23-v1.7.0/smoke_task_edit.py` |
 
 ## 8. 已知问题与技术债
 
