@@ -134,9 +134,19 @@
     };
   }
 
-  function createEditedRecurrence(type, anchorAt, now = Date.now()) {
+  function createEditedRecurrence(type, anchorAt, now = Date.now(), previous = {}) {
     const next = createRecurrence(type, anchorAt);
     if (next.type === "none") return next;
+    if (next.type === previous.recurrence?.type && (next.type === "monthly" || next.type === "yearly")) {
+      const oldReminder = toValidDate(previous.remindTime);
+      const selected = toValidDate(anchorAt);
+      const originalAnchor = toValidDate(previous.recurrence.anchorAt);
+      // An occurrence can land on February 28 while its template is anchored to the 31st or February 29.
+      if (oldReminder && originalAnchor && dateKey("D", oldReminder) === dateKey("D", selected)) {
+        originalAnchor.setHours(selected.getHours(), selected.getMinutes(), selected.getSeconds(), selected.getMilliseconds());
+        next.anchorAt = originalAnchor.toISOString();
+      }
+    }
     const currentCycle = getCycleKey(next.type, now);
     if (getCycleDistance(next.type, next.activeCycleKey, currentCycle) > 0) {
       next.activeCycleKey = currentCycle;

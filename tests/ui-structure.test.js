@@ -193,8 +193,8 @@ test("native reminder delivery contains asynchronous bridge failures", () => {
 test("carryover attachments resolve through their source task without deleting source files", () => {
   assert.match(appSource, /taskModel\.getAttachmentOwnerId\(task, attachment\)/);
   assert.match(appSource, /taskId:\s*actionElement\.dataset\.taskId/);
-  assert.match(appSource, /const localRemovedAttachments = draft\.removedAttachments/);
-  assert.match(appSource, /filter\(attachment => !attachment\.sourceTaskId\)/);
+  assert.match(appSource, /const ownedRemovals = draft\.removedAttachments\s*\.filter\(attachment => !attachment\.sourceTaskId\)/);
+  assert.match(appSource, /const localRemovedAttachments = ownedRemovals\.filter\(attachment =>\s*!mayCreateCarryover && !otherReferences\.includes\(attachment\.storageName\)\)/);
   assert.match(appSource, /taskModel\.buildAttachmentReferences\(tasks\)/);
 });
 

@@ -16,6 +16,7 @@ const projectRoot = path.resolve(__dirname, "..");
 const testDataPath = path.join(os.tmpdir(), `smarttodo-widget-${process.pid}`);
 const widgetCapturePath = path.join(os.tmpdir(), "smarttodo-widget-glass.png");
 const hierarchyCaptureDir = process.env.SMARTTODO_WIDGET_HIERARCHY_CAPTURE;
+const taskEditCaptureDir = process.env.SMARTTODO_TASK_EDIT_CAPTURE;
 
 function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -72,8 +73,11 @@ app.whenReady().then(async () => {
   let controller;
   let registration;
   let onAttachmentPreparation;
+  let finishRecoveredCleanup;
   const attachmentRollbacks = [];
   const attachmentCommits = [];
+  const attachmentReferences = [];
+  const attachmentPreparations = [];
   const notifications = [];
   const windowThemeCalls = [];
   let failure = null;
@@ -98,14 +102,22 @@ app.whenReady().then(async () => {
     ipcMain.handle("background:get", () => ({ ok: true, media: null, visible: true }));
     ipcMain.handle("notify", (_event, payload) => { notifications.push(payload); return true; });
     ipcMain.handle("task-attachment:get-url", () => pathToFileURL(path.join(testDataPath, "edit-fixture.txt")).href);
+    ipcMain.handle("task-attachment:reconcile", (_event, references) => {
+      attachmentReferences.push(references);
+      return [];
+    });
     ipcMain.handle("task-attachment:prepare-changes", (event, payload) => new Promise(resolve => {
       assert.equal(event.sender, mainWindow.webContents);
       assert.equal(typeof onAttachmentPreparation, "function");
+      attachmentPreparations.push(payload);
       onAttachmentPreparation({ payload, resolve });
       onAttachmentPreparation = null;
     }));
     ipcMain.handle("task-attachment:commit-changes", (_event, payload) => {
       attachmentCommits.push(payload);
+      if (payload.transactionId === "edit-recovered") {
+        return new Promise(resolve => { finishRecoveredCleanup = () => resolve({ failedStorageNames: [] }); });
+      }
       return { failedStorageNames: [] };
     });
     ipcMain.handle("task-attachment:rollback-changes", (_event, payload) => {
@@ -413,7 +425,10 @@ app.whenReady().then(async () => {
         { id: "taken", title: "待调整的任务", parentId: "origin", priority: "high", remindTime: reminder, createdAt: now - 5000 },
         { id: "remaining", title: "原项目的其他子任务", parentId: "origin", priority: "medium", createdAt: now - 4000 },
         { id: "destination", title: "周期项目", priority: "low", createdAt: now - 3000, remindTime: reminder, recurrence: RecurrenceModel.createRecurrence("weekly", reminder) },
-        { id: "calendar", title: "周期提醒测试任务", priority: "low", createdAt: now - 2000, remindTime: reminder, recurrence: RecurrenceModel.createRecurrence("weekly", reminder) }
+        { id: "calendar", title: "周期提醒测试任务", priority: "low", createdAt: now - 2000, remindTime: reminder, recurrence: RecurrenceModel.createRecurrence("weekly", reminder) },
+        { id: "convertible", title: "准备改类型的任务", priority: "low", createdAt: now - 7000,
+          remindTime: new Date(now + 72 * 3600000).toISOString(), recurrence: RecurrenceModel.createRecurrence("weekly", reminder),
+          attachments: [{ id: "shared", storageName: "shared.txt", name: "旧资料.txt", mimeType: "text/plain", addedAt: now, size: 8 }] }
       ]));
       location.reload();
     })()`);
@@ -445,14 +460,16 @@ app.whenReady().then(async () => {
     const attachmentFixture = path.join(testDataPath, "edit-fixture.txt");
     fs.writeFileSync(attachmentFixture, "attached");
     mainWindow.webContents.debugger.attach("1.3");
-    async function stageEditAttachment(id, stageId) {
+    async function stageEditAttachment(id, stageId, chooseFile = true) {
       const preparation = new Promise(resolve => { onAttachmentPreparation = resolve; });
-      const debuggerApi = mainWindow.webContents.debugger;
-      const { root } = await debuggerApi.sendCommand("DOM.getDocument");
-      const { nodeId } = await debuggerApi.sendCommand("DOM.querySelector", {
-        nodeId: root.nodeId, selector: "#task-note-file-input"
-      });
-      await debuggerApi.sendCommand("DOM.setFileInputFiles", { nodeId, files: [attachmentFixture] });
+      if (chooseFile) {
+        const debuggerApi = mainWindow.webContents.debugger;
+        const { root } = await debuggerApi.sendCommand("DOM.getDocument");
+        const { nodeId } = await debuggerApi.sendCommand("DOM.querySelector", {
+          nodeId: root.nodeId, selector: "#task-note-file-input"
+        });
+        await debuggerApi.sendCommand("DOM.setFileInputFiles", { nodeId, files: [attachmentFixture] });
+      }
       await saveEdit();
       const stage = await Promise.race([
         preparation, wait(5000).then(() => { throw new Error(`Attachment preparation was not called for ${id}`); })
@@ -474,6 +491,13 @@ app.whenReady().then(async () => {
     const moving = await storedTask("taken");
     await editTask("taken");
     assert.match(await selectParent("destination"), /原项目 → 周期项目.*后续周期/);
+    if (taskEditCaptureDir) {
+      await wait(280);
+      const capture = await mainWindow.webContents.capturePage();
+      const filename = path.join(taskEditCaptureDir, "task-edit-parent.png");
+      fs.writeFileSync(filename, capture.toPNG());
+      assert.ok(fs.statSync(filename).size > 8 * 1024);
+    }
     await saveEdit();
     await waitFor(mainWindow, `!${editorOpen} && document.querySelector('[data-id="origin"]').dataset.priority === 'medium' && document.querySelector('[data-id="destination"]').dataset.priority === 'high'`);
     await waitFor(widgetWindow, `document.querySelector('[data-task-id="taken"] .widget-task__parent')?.textContent === '归属 · 周期项目' && document.querySelector('[data-task-id="destination"]').dataset.priority === 'high'`);
@@ -532,12 +556,45 @@ app.whenReady().then(async () => {
     await waitFor(mainWindow, `${editorOpen} && ${editorStatus}.includes('请选择一个有效的进行中主任务')`);
     assert.deepEqual(await storedTask("remaining"), remaining);
     assert.equal(attachmentRollbacks.at(-1).transactionId, "edit-remaining");
+    assert.equal(await mainWindow.webContents.executeJavaScript(
+      `document.querySelector('#task-edit-parent option[value="destination"]').disabled`
+    ), true);
     await closeEdit();
+
+    await editTask("convertible");
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById("task-edit-title").value = "本次草稿保留";
+      document.getElementById("task-edit-type").value = "sub";
+      document.getElementById("task-edit-recurrence").value = "none";
+      document.querySelector('#task-note-attachment-list [data-attachment-id="shared"]').click();
+    })()`);
+    await selectParent("origin");
+    const finishConversion = await stageEditAttachment("convertible", "edit-conversion");
+    await mainWindow.webContents.executeJavaScript("applyRecurringTaskRollovers(Date.now() + 8 * 24 * 60 * 60 * 1000)");
+    finishConversion();
+    await waitFor(mainWindow, `${editorOpen} && ${editorStatus}.includes('请先调整下级任务的归属')`);
+    assert.equal(await mainWindow.webContents.executeJavaScript("document.getElementById('task-edit-type').disabled"), false);
+    assert.ok(!attachmentPreparations.at(-1).removeStorageNames.includes("shared.txt"));
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const type = document.getElementById("task-edit-type");
+      type.value = "main";
+      type.dispatchEvent(new Event("change", { bubbles: true }));
+      document.getElementById("task-edit-recurrence").value = "weekly";
+    })()`);
+    const finishRecovered = await stageEditAttachment("convertible", "edit-recovered", false);
+    finishRecovered();
+    await waitFor(mainWindow, `${editorOpen} && document.querySelector('[data-id="convertible"] .task-title')?.textContent === '本次草稿保留'`);
+    assert.equal(typeof finishRecoveredCleanup, "function");
+    finishRecoveredCleanup();
+    await waitFor(mainWindow, `!${editorOpen}`);
+    assert.equal((await storedTask("convertible")).title, "本次草稿保留");
+    assert.deepEqual((await storedTask("convertible")).attachments.map(item => item.storageName), ["edit-recovered.txt"]);
+    assert.ok(attachmentReferences.at(-1).find(item => item.taskId === "convertible").storageNames.includes("shared.txt"));
 
     await editTask("calendar");
     await mainWindow.webContents.executeJavaScript(`document.getElementById("task-edit-time").value = "2099-12-25T13:30";`);
     const finishCalendar = await stageEditAttachment("calendar", "edit-calendar");
-    await mainWindow.webContents.executeJavaScript("applyRecurringTaskRollovers(Date.now() + 8 * 24 * 60 * 60 * 1000)");
+    await mainWindow.webContents.executeJavaScript("applyRecurringTaskRollovers(Date.now() + 16 * 24 * 60 * 60 * 1000)");
     const rolledCalendar = await storedTask("calendar");
     finishCalendar();
     await waitFor(mainWindow, `${editorOpen} && ${editorStatus}.includes('编辑期间已更新')`);
@@ -559,6 +616,13 @@ app.whenReady().then(async () => {
     const former = await setOriginReminder(-120000);
     const firstCheck = originNotifications();
     assert.equal(firstCheck, 1);
+    await editTask("origin");
+    await mainWindow.webContents.executeJavaScript('document.getElementById("task-edit-recurrence").value = "daily"');
+    await saveEdit();
+    await waitFor(mainWindow, `!${editorOpen}`);
+    const repeated = await storedTask("origin");
+    assert.equal(repeated.remindTime, former.remindTime);
+    assert.equal(originNotifications(), firstCheck);
     const rescheduled = await setOriginReminder(120000);
     assert.notEqual(rescheduled.remindTime, former.remindTime);
     assert.equal(originNotifications(), firstCheck);
@@ -570,6 +634,7 @@ app.whenReady().then(async () => {
     })()`);
     const ledger = await mainWindow.webContents.executeJavaScript("JSON.parse(localStorage.getItem('smart_reminder_fingerprints'))");
     assert.ok(!ledger.includes(RecurrenceModel.getReminderFingerprint(former)));
+    assert.ok(!ledger.includes(RecurrenceModel.getReminderFingerprint(repeated)));
     assert.ok(ledger.includes(RecurrenceModel.getReminderFingerprint(rescheduled)));
     assert.equal(originNotifications(), firstCheck + 1);
 
@@ -608,7 +673,7 @@ app.whenReady().then(async () => {
   } finally {
     ipcMain.removeHandler("window:set-theme");
     ipcMain.removeHandler("notify");
-    for (const operation of ["prepare-changes", "commit-changes", "rollback-changes", "get-url"]) {
+    for (const operation of ["prepare-changes", "commit-changes", "rollback-changes", "get-url", "reconcile"]) {
       ipcMain.removeHandler(`task-attachment:${operation}`);
     }
     registration?.dispose();

@@ -533,6 +533,8 @@ dialog::backdrop { background: rgba(17, 24, 21, .48); }
 .settings-status[data-type="loading"] { color: var(--text-muted); }
 .settings-panel[aria-busy="true"] .settings-panel__actions .btn { opacity: .52; cursor: progress; }
 
+.task-note-dialog { inset-inline: 0; width: min(680px, calc(100vw - 32px)); margin-inline: auto; }
+.task-note-dialog .dialog-sheet { width: 100%; }
 .task-note-dialog .modal-body { gap: 14px; }
 .task-edit-section, .task-edit-field, .task-edit-grid { display: grid; min-width: 0; gap: 7px; }
 .task-edit-section + .task-edit-section { padding-top: 12px; border-top: 1px solid var(--line); }

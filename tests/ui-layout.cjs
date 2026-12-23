@@ -38,7 +38,11 @@ const settingsBridgeScript = `(() => {
     chooseDataDirectory: async () => ({ canceled: false, path: longPath,
       selectionId: "00000000-0000-4000-8000-000000000006" }),
     requestDataMigration: async () => ({ queued: true }),
-    consumeMigrationResult: async () => null
+    consumeMigrationResult: async () => null,
+    getTaskAttachmentUrl: async () => "file:///C:/fixture/long-file.pdf",
+    prepareTaskAttachmentChanges: async () => { throw new Error("attachment save is outside the layout fixture"); },
+    commitTaskAttachmentChanges: async () => ({ failedStorageNames: [] }),
+    rollbackTaskAttachmentChanges: async () => ({ failedStorageNames: [] })
   };
 })();`;
 const matchesFocusedViewport = viewport => !process.env.SMARTTODO_UI_VIEWPORT ||
@@ -154,7 +158,7 @@ async function verifyTaskEditorLayout(window, viewport, theme) {
     if (document.documentElement.dataset.theme !== '${theme}') document.getElementById("theme-toggle").click();
     document.querySelector('[data-id="long-content"] [data-action="edit-note"]').click();
   })()`);
-  await settleVisualState(window);
+  await settleVisualState(window, { clearToasts: true });
   if (taskEditCaptureDir && viewport.width === 1440 && viewport.zoom === 1) {
     writeCapture(path.join(taskEditCaptureDir, `task-edit-${theme}.png`), await window.webContents.capturePage());
   }
@@ -172,6 +176,7 @@ async function verifyTaskEditorLayout(window, viewport, theme) {
     const attachment = body.querySelector(".task-note-attachment-entry");
     attachment.scrollIntoView({ block: "end" });
     await new Promise(requestAnimationFrame);
+    const sheet = modal.querySelector(".dialog-sheet").getBoundingClientRect();
     const dialog = {
       open: modal.open,
       theme: document.documentElement.dataset.theme,
@@ -179,6 +184,7 @@ async function verifyTaskEditorLayout(window, viewport, theme) {
       attachment: inViewport(attachment),
       headerMoved: Math.abs(savedHeader - header.getBoundingClientRect().top),
       footer,
+      centerOffset: Math.abs(sheet.left + sheet.width / 2 - innerWidth / 2),
       overflow: body.scrollWidth - body.clientWidth
     };
     document.getElementById("task-note-cancel").click();
@@ -190,7 +196,8 @@ async function verifyTaskEditorLayout(window, viewport, theme) {
   assert.equal(result.titleFocused, true, label);
   assert.equal(result.attachment, true, label);
   assert.equal(result.footer, true, label);
-  assert.ok(result.headerMoved <= 1 && result.overflow <= 1, JSON.stringify({ label, ...result }));
+  // Chromium's native modal can shift by a viewport gutter at non-default zoom.
+  assert.ok(result.headerMoved <= 1 && result.overflow <= 1 && result.centerOffset <= 16, JSON.stringify({ label, ...result }));
   return { ...viewport, ...result };
 }
 

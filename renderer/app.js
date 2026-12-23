@@ -504,6 +504,10 @@ function renderParentOptions() {
     els.parent.appendChild(op);
   });
   if (mains.some(task => task.id === selected)) els.parent.value = selected;
+  if (els.noteDialog.open && taskNoteDraft && !taskNoteSavePending) {
+    refreshTaskEditParents(taskNoteDraft, els.editParent.value);
+    updateTaskEditState();
+  }
 }
 
 const retentionCleanupKey = "smart_completed_retention_cleanup";
@@ -988,7 +992,6 @@ const taskEditControls = {
 };
 
 function renderTaskEditFields(draft) {
-  refreshTaskIndex();
   const saved = draft.baseline;
   els.editTitle.value = saved.title;
   els.editPriority.value = saved.priority;
@@ -997,14 +1000,24 @@ function renderTaskEditFields(draft) {
   els.editRecurrence.value = saved.recurrenceType;
   els.noteInput.value = saved.remarks;
   for (const control of Object.values(taskEditControls)) control.removeAttribute("aria-invalid");
+  refreshTaskEditParents(draft, saved.parentId || "");
+}
+
+function refreshTaskEditParents(draft, selectedParent) {
+  refreshTaskIndex();
   const parents = taskModel.sortTasks(taskModel.getTaskEditParentChoices(tasks, draft.taskId), taskIndex.effectiveById);
   els.editParent.replaceChildren(new Option("请选择进行中的主任务", ""));
-  if (saved.parentId && !parents.some(task => task.id === saved.parentId)) {
-    const title = taskIndex.byId.get(saved.parentId)?.title || "原父任务";
-    els.editParent.add(new Option(`${title}（当前归属）`, saved.parentId));
+  const currentParent = String(draft.baseline.parentId || "");
+  for (const id of new Set([currentParent, String(selectedParent)])) {
+    if (!id || parents.some(task => String(task.id) === id)) continue;
+    const isCurrent = id === currentParent;
+    const title = taskIndex.byId.get(id)?.title || "原主任务";
+    const option = new Option(`${title}（${isCurrent ? "当前归属" : "已不可选"}）`, id);
+    option.disabled = !isCurrent;
+    els.editParent.add(option);
   }
   for (const parent of parents) els.editParent.add(new Option(parent.title, parent.id));
-  els.editParent.value = saved.parentId || "";
+  els.editParent.value = selectedParent;
 }
 
 function updateTaskEditState() {
@@ -1021,7 +1034,8 @@ function updateTaskEditState() {
   els.editPriorityHint.textContent = inherited
     ? `随子任务 · ${PRIORITY_LABELS[taskIndex.effectiveById.get(taskId)]}。没有未完成子任务时使用手动档位。` : "";
   els.editPriorityHint.hidden = !inherited;
-  els.editType.disabled = taskNoteSavePending || carryover || blocksConversion;
+  els.editType.disabled = taskNoteSavePending || carryover || (blocksConversion && !subtask);
+  els.editType.querySelector('[value="sub"]').disabled = blocksConversion;
   els.editParent.disabled = taskNoteSavePending || carryover;
   els.editParentRow.hidden = !subtask;
   els.editRecurrence.disabled = taskNoteSavePending || carryover || (subtask && els.editRecurrence.value === "none");
@@ -1176,6 +1190,7 @@ function setTaskNoteSaving(saving) {
   els.noteAttachmentList.querySelectorAll("button").forEach(button => {
     button.disabled = saving;
   });
+  if (!saving && taskNoteDraft) refreshTaskEditParents(taskNoteDraft, els.editParent.value);
   updateTaskEditState();
 }
 
@@ -1247,8 +1262,14 @@ async function saveTaskNoteEdit() {
     let prepared = {
       attachments: []
     };
-    const localRemovedAttachments = draft.removedAttachments
+    const ownedRemovals = draft.removedAttachments
       .filter(attachment => !attachment.sourceTaskId);
+    const otherReferences = taskModel.buildAttachmentReferences(tasks.filter(task => task.id !== draft.taskId))
+      .find(reference => reference.taskId === draft.taskId)?.storageNames || [];
+    const owner = tasks.find(task => task.id === draft.taskId);
+    const mayCreateCarryover = !owner.parentId && owner.recurrence?.type && owner.recurrence.type !== "none";
+    const localRemovedAttachments = ownedRemovals.filter(attachment =>
+      !mayCreateCarryover && !otherReferences.includes(attachment.storageName));
     const localOriginalAttachments = draft.originalAttachments
       .filter(attachment => !attachment.sourceTaskId);
     if (draft.pendingFiles.length || localRemovedAttachments.length) {
@@ -1278,6 +1299,7 @@ async function saveTaskNoteEdit() {
     if (draft.removedAttachments.length || draft.pendingFiles.length) {
       changes.attachments = [...draft.retainedAttachments, ...prepared.attachments];
     }
+    const previous = tasks.find(item => item.id === draft.taskId);
     const editResult = taskModel.planTaskEdit(tasks, draft.taskId, draft.baseline, changes);
     if (!editResult.ok) {
       throw Object.assign(new Error(editResult.message), { field: editResult.field });
@@ -1286,6 +1308,7 @@ async function saveTaskNoteEdit() {
     if (editResult.changed) {
       const nextTasks = tasks.map(item => item.id === draft.taskId ? editResult.task : item);
       persistTaskRecords(nextTasks);
+      refreshEditedTaskViews(previous, editResult.task);
     }
 
     const failedCleanupStorageNames = new Set();
@@ -1306,8 +1329,16 @@ async function saveTaskNoteEdit() {
         preparedTransaction = null;
       }
     }
+    if (ownedRemovals.length > localRemovedAttachments.length) {
+      try {
+        // Reconcile against all current owners after saving so carryovers retain the files they reference.
+        const reference = taskModel.buildAttachmentReferences(tasks).find(entry => entry.taskId === draft.taskId);
+        if (reference) await window.desktop.reconcileTaskAttachments([reference]);
+      } catch (error) {
+        cleanupFailureMessage ||= error?.message || "未知错误";
+      }
+    }
     releaseTaskNoteDraftPreviews(draft);
-    if (editResult.changed) refreshEditedTaskViews();
 
     if (failedCleanupStorageNames.size || cleanupFailureMessage) {
       const synchronizedTask = tasks.find(item => item.id === draft.taskId) || editResult.task;
@@ -1357,12 +1388,18 @@ function showTaskEditError({ field, message }) {
   setTaskNoteStatus(message, "error");
 }
 
-function refreshEditedTaskViews() {
-  renderParentOptions();
-  queueTaskRender();
-  if (widgetPublishingReady) void publishTaskWidgetSnapshot();
-  scheduleNextRecurrenceBoundary();
+function refreshEditedTaskViews(previous, updated) {
   try {
+    renderParentOptions();
+    queueTaskRender();
+    if (widgetPublishingReady) void publishTaskWidgetSnapshot();
+    scheduleNextRecurrenceBoundary();
+    const oldFingerprint = recurrenceModel.getReminderFingerprint(previous);
+    const newFingerprint = recurrenceModel.getReminderFingerprint(updated);
+    if (oldFingerprint !== newFingerprint && newFingerprint && oldFingerprint
+        && Date.parse(previous.remindTime) === Date.parse(updated.remindTime) && remindedSet.has(oldFingerprint)) {
+      remindedSet.add(newFingerprint);
+    }
     reconcileReminderFingerprints();
     checkReminders();
   } catch (error) {

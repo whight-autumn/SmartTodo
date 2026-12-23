@@ -165,6 +165,7 @@
     for (const field of TASK_EDIT_FIELDS) {
       if (!Object.hasOwn(changes, field)) continue;
       let value = changes[field];
+      if (equal(value, baseline[field])) continue;
       if (field === "title") value = String(value ?? "").trim();
       if (field === "parentId") value = value || null;
       if (field === "remindTime") value = parseTaskReminder(value);
@@ -207,7 +208,10 @@
       if (recurrenceType !== "none" && !remindTime) {
         return fail("remindTime", "请为重复任务设置提醒时间。");
       }
-      next.recurrence = recurrenceModel.createEditedRecurrence(recurrenceType, remindTime, now);
+      next.recurrence = recurrenceModel.createEditedRecurrence(recurrenceType, remindTime, now, current);
+      if (recurrenceType !== "none") {
+        next.remindTime = recurrenceModel.getOccurrenceReminder(next.recurrence, next.recurrence.activeCycleKey);
+      }
       delete next.recurrenceType;
     }
 

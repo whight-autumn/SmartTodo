@@ -25,6 +25,8 @@ test("edits a stable record, without reopening or rewriting other tasks", () => 
   } });
   assert.deepEqual(list, [record("main", { done: true, completedAt: 120, pinned: true, updatedAt: 130 }), sibling]);
   assert.equal(edit(list, task, { title: "main" }).task, task);
+  const legacy = { ...task, title: "  保留原有空格  " };
+  assert.equal(edit([legacy], legacy, { title: legacy.title, remarks: "新备注" }).task.title, legacy.title);
   assert.equal(edit(list, task, { title: " " }).field, "title");
   assert.equal(edit(list, task, { remindTime: "invalid" }).field, "remindTime");
   assert.equal(edit(list, task, { recurrenceType: "weekly" }).field, "remindTime");
@@ -100,12 +102,25 @@ test("keeps untouched monthly and yearly anchors, and begins edited plans at the
     const result = edit([main, child], main, { remindTime: schedule, recurrenceType: "daily" });
     const expectedCycle = recurrence.getCycleKey("daily", Math.max(now, Date.parse(schedule)));
     assert.equal(result.task.recurrence.activeCycleKey, expectedCycle);
+    assert.equal(result.task.remindTime, recurrence.getOccurrenceReminder(result.task.recurrence, expectedCycle));
     assert.equal(result.task.done, true);
     assert.equal(result.task.completedAt, 500);
     assert.equal(tasks.rollRecurringTasks([result.task, child], now).changed, false);
   }
   const once = record("once", { remindTime: date(2026, 12, 24) });
   assert.equal(edit([once], once, { remindTime: null }).task.remindTime, null);
+});
+
+test("changing only the reminder hour on a clamped occurrence keeps its calendar anchor", () => {
+  const anchor = date(2026, 1, 31, 9);
+  const occurrence = date(2026, 2, 28, 9);
+  const plan = recurrence.createRecurrence("monthly", anchor);
+  plan.activeCycleKey = recurrence.getCycleKey("monthly", occurrence);
+  const task = record("month-end", { remindTime: occurrence, recurrence: plan });
+  const changed = tasks.planTaskEdit([task], task.id, tasks.getTaskEditValues(task),
+    { remindTime: date(2026, 2, 28, 11) }, Date.parse(date(2026, 2, 28, 8))).task;
+  assert.equal(changed.recurrence.anchorAt, date(2026, 1, 31, 11));
+  assert.equal(recurrence.getOccurrenceReminder(changed.recurrence, "M:2026-03"), date(2026, 3, 31, 11));
 });
 
 test("merges latest completion but protects concurrent changes to edited fields and schedule", () => {
