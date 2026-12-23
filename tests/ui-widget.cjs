@@ -4,8 +4,10 @@ const { once } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { version } = require("../package.json");
 const WidgetModel = require("../renderer/widget-model.js");
+const RecurrenceModel = require("../renderer/recurrence-model.js");
 const { registerWidgetIpc } = require("../src/main/widget/widget-ipc.js");
 const { createWidgetController } = require("../src/main/widget/widget-controller.js");
 const { clampWidgetBounds } = require("../src/main/widget/widget-window-state.js");
@@ -69,6 +71,10 @@ app.whenReady().then(async () => {
   let mainWindow;
   let controller;
   let registration;
+  let onAttachmentPreparation;
+  const attachmentRollbacks = [];
+  const attachmentCommits = [];
+  const notifications = [];
   const windowThemeCalls = [];
   let failure = null;
   try {
@@ -90,6 +96,22 @@ app.whenReady().then(async () => {
       if (level >= 2) console.error("main renderer:", message, line, source);
     });
     ipcMain.handle("background:get", () => ({ ok: true, media: null, visible: true }));
+    ipcMain.handle("notify", (_event, payload) => { notifications.push(payload); return true; });
+    ipcMain.handle("task-attachment:get-url", () => pathToFileURL(path.join(testDataPath, "edit-fixture.txt")).href);
+    ipcMain.handle("task-attachment:prepare-changes", (event, payload) => new Promise(resolve => {
+      assert.equal(event.sender, mainWindow.webContents);
+      assert.equal(typeof onAttachmentPreparation, "function");
+      onAttachmentPreparation({ payload, resolve });
+      onAttachmentPreparation = null;
+    }));
+    ipcMain.handle("task-attachment:commit-changes", (_event, payload) => {
+      attachmentCommits.push(payload);
+      return { failedStorageNames: [] };
+    });
+    ipcMain.handle("task-attachment:rollback-changes", (_event, payload) => {
+      attachmentRollbacks.push(payload);
+      return { failedStorageNames: [] };
+    });
     ipcMain.handle("window:set-theme", (event, payload) => {
       assert.equal(event.sender, mainWindow.webContents);
       assert.deepEqual(Object.keys(payload), ["theme"]);
@@ -382,6 +404,185 @@ app.whenReady().then(async () => {
     await mainWindow.webContents.executeJavaScript("document.getElementById('confirm-accept').click()");
     await assertFalconPriority("low", "低", false);
 
+    const editFixtureLoaded = once(mainWindow.webContents, "did-finish-load");
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const now = Date.now();
+      const reminder = new Date(now + 3600000).toISOString();
+      localStorage.setItem("smart_tasks", JSON.stringify([
+        { id: "origin", title: "原项目", priority: "low", createdAt: now - 6000 },
+        { id: "taken", title: "待调整的任务", parentId: "origin", priority: "high", remindTime: reminder, createdAt: now - 5000 },
+        { id: "remaining", title: "原项目的其他子任务", parentId: "origin", priority: "medium", createdAt: now - 4000 },
+        { id: "destination", title: "周期项目", priority: "low", createdAt: now - 3000, remindTime: reminder, recurrence: RecurrenceModel.createRecurrence("weekly", reminder) },
+        { id: "calendar", title: "周期提醒测试任务", priority: "low", createdAt: now - 2000, remindTime: reminder, recurrence: RecurrenceModel.createRecurrence("weekly", reminder) }
+      ]));
+      location.reload();
+    })()`);
+    await editFixtureLoaded;
+    const editWidgetLoaded = once(widgetWindow.webContents, "did-finish-load");
+    widgetWindow.reload();
+    await editWidgetLoaded;
+    await waitFor(widgetWindow, `!!document.querySelector('[data-task-id="taken"]')`);
+
+    const storedTask = id => mainWindow.webContents.executeJavaScript(
+      `JSON.parse(localStorage.getItem('smart_tasks')).find(task => task.id === ${JSON.stringify(id)})`
+    );
+    const editorOpen = "document.getElementById('task-note-dialog').open";
+    const editorStatus = "document.getElementById('task-note-status').textContent";
+    const selectParent = id => mainWindow.webContents.executeJavaScript(`(() => {
+      const select = document.getElementById("task-edit-parent");
+      select.value = ${JSON.stringify(id)};
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      return document.getElementById("task-edit-relation-hint").textContent;
+    })()`);
+    const editTask = id => mainWindow.webContents.executeJavaScript(
+      `document.querySelector('[data-id="${id}"] [data-action="edit-note"]').click()`
+    );
+    const saveEdit = () => mainWindow.webContents.executeJavaScript("document.getElementById('task-note-save').click()");
+    const closeEdit = () => mainWindow.webContents.executeJavaScript("document.getElementById('task-note-cancel').click()");
+    const completeFromWidget = id => widgetWindow.webContents.executeJavaScript(
+      `document.querySelector('[data-task-id="${id}"] input').click()`
+    );
+    const attachmentFixture = path.join(testDataPath, "edit-fixture.txt");
+    fs.writeFileSync(attachmentFixture, "attached");
+    mainWindow.webContents.debugger.attach("1.3");
+    async function stageEditAttachment(id, stageId) {
+      const preparation = new Promise(resolve => { onAttachmentPreparation = resolve; });
+      const debuggerApi = mainWindow.webContents.debugger;
+      const { root } = await debuggerApi.sendCommand("DOM.getDocument");
+      const { nodeId } = await debuggerApi.sendCommand("DOM.querySelector", {
+        nodeId: root.nodeId, selector: "#task-note-file-input"
+      });
+      await debuggerApi.sendCommand("DOM.setFileInputFiles", { nodeId, files: [attachmentFixture] });
+      await saveEdit();
+      const stage = await Promise.race([
+        preparation, wait(5000).then(() => { throw new Error(`Attachment preparation was not called for ${id}`); })
+      ]);
+      assert.equal(stage.payload.taskId, id);
+      assert.deepEqual(stage.payload.sourcePaths, [attachmentFixture]);
+      return () => stage.resolve({
+        transactionId: stageId,
+        attachments: [{
+          id: stageId, name: "edit.txt", storageName: `${stageId}.txt`,
+          mimeType: "text/plain", size: 8, addedAt: Date.now()
+        }]
+      });
+    }
+
+    const origin = await storedTask("origin");
+    const destination = await storedTask("destination");
+    const remaining = await storedTask("remaining");
+    const moving = await storedTask("taken");
+    await editTask("taken");
+    assert.match(await selectParent("destination"), /原项目 → 周期项目.*后续周期/);
+    await saveEdit();
+    await waitFor(mainWindow, `!${editorOpen} && document.querySelector('[data-id="origin"]').dataset.priority === 'medium' && document.querySelector('[data-id="destination"]').dataset.priority === 'high'`);
+    await waitFor(widgetWindow, `document.querySelector('[data-task-id="taken"] .widget-task__parent')?.textContent === '归属 · 周期项目' && document.querySelector('[data-task-id="destination"]').dataset.priority === 'high'`);
+    assert.deepEqual(await storedTask("origin"), origin);
+    assert.deepEqual(await storedTask("destination"), destination);
+    assert.deepEqual(await storedTask("remaining"), remaining);
+    const moved = await storedTask("taken");
+    assert.deepEqual(moved, { ...moving, parentId: "destination", updatedAt: moved.updatedAt });
+
+    await editTask("taken");
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById("task-edit-title").value = "保存失败时保留的草稿";
+      document.getElementById("task-edit-time").value = "";
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key === "smart_tasks") {
+          Storage.prototype.setItem = original;
+          throw new Error("模拟任务存储失败");
+        }
+        return original.call(this, key, value);
+      };
+    })()`);
+    await saveEdit();
+    await waitFor(mainWindow, `${editorOpen} && ${editorStatus}.includes('模拟任务存储失败')`);
+    assert.deepEqual(await storedTask("taken"), moved);
+    const publishedTheme = await mainWindow.webContents.executeJavaScript(`(() => {
+      document.getElementById("theme-toggle").click();
+      return document.documentElement.dataset.theme;
+    })()`);
+    await waitFor(widgetWindow, `document.documentElement.dataset.theme === '${publishedTheme}' && document.querySelector('[data-task-id="taken"] .widget-task__title')?.textContent === '待调整的任务'`);
+    assert.equal(await mainWindow.webContents.executeJavaScript("document.getElementById('task-edit-title').value"), "保存失败时保留的草稿");
+    await closeEdit();
+
+    await editTask("taken");
+    await mainWindow.webContents.executeJavaScript(`document.getElementById("task-edit-title").value = "完成期间改名"; document.getElementById("task-edit-time").value = "";`);
+    const finishTaken = await stageEditAttachment("taken", "edit-taken");
+    await completeFromWidget("taken");
+    await waitFor(widgetWindow, `!document.querySelector('[data-task-id="taken"]')`);
+    const completedTaken = await storedTask("taken");
+    assert.equal(completedTaken.done, true);
+    finishTaken();
+    await waitFor(mainWindow, `!${editorOpen}`);
+    const savedTaken = await storedTask("taken");
+    assert.equal(savedTaken.title, "完成期间改名");
+    assert.equal(savedTaken.remindTime, null);
+    assert.equal(savedTaken.completedAt, completedTaken.completedAt);
+    assert.equal(savedTaken.attachments[0].id, "edit-taken");
+    assert.deepEqual(attachmentCommits.map(item => item.transactionId), ["edit-taken"]);
+
+    await editTask("remaining");
+    await selectParent("destination");
+    const finishRemaining = await stageEditAttachment("remaining", "edit-remaining");
+    await completeFromWidget("destination");
+    await waitFor(widgetWindow, `!document.querySelector('[data-task-id="destination"]')`);
+    finishRemaining();
+    await waitFor(mainWindow, `${editorOpen} && ${editorStatus}.includes('请选择一个有效的进行中主任务')`);
+    assert.deepEqual(await storedTask("remaining"), remaining);
+    assert.equal(attachmentRollbacks.at(-1).transactionId, "edit-remaining");
+    await closeEdit();
+
+    await editTask("calendar");
+    await mainWindow.webContents.executeJavaScript(`document.getElementById("task-edit-time").value = "2099-12-25T13:30";`);
+    const finishCalendar = await stageEditAttachment("calendar", "edit-calendar");
+    await mainWindow.webContents.executeJavaScript("applyRecurringTaskRollovers(Date.now() + 8 * 24 * 60 * 60 * 1000)");
+    const rolledCalendar = await storedTask("calendar");
+    finishCalendar();
+    await waitFor(mainWindow, `${editorOpen} && ${editorStatus}.includes('编辑期间已更新')`);
+    assert.deepEqual(await storedTask("calendar"), rolledCalendar);
+    assert.equal(attachmentRollbacks.at(-1).transactionId, "edit-calendar");
+    await closeEdit();
+    mainWindow.webContents.debugger.detach();
+
+    async function setOriginReminder(offsetMs) {
+      await editTask("origin");
+      await mainWindow.webContents.executeJavaScript(
+        `document.getElementById('task-edit-time').value = formatTaskEditTime(Date.now() + ${offsetMs})`
+      );
+      await saveEdit();
+      await waitFor(mainWindow, `!${editorOpen}`);
+      return storedTask("origin");
+    }
+    const originNotifications = () => notifications.filter(item => item.body.includes("「原项目」")).length;
+    const former = await setOriginReminder(-120000);
+    const firstCheck = originNotifications();
+    assert.equal(firstCheck, 1);
+    const rescheduled = await setOriginReminder(120000);
+    assert.notEqual(rescheduled.remindTime, former.remindTime);
+    assert.equal(originNotifications(), firstCheck);
+    await mainWindow.webContents.executeJavaScript(`(() => {
+      const originalNow = Date.now;
+      Date.now = () => Date.parse(${JSON.stringify(rescheduled.remindTime)});
+      try { checkReminders(); checkReminders(); }
+      finally { Date.now = originalNow; }
+    })()`);
+    const ledger = await mainWindow.webContents.executeJavaScript("JSON.parse(localStorage.getItem('smart_reminder_fingerprints'))");
+    assert.ok(!ledger.includes(RecurrenceModel.getReminderFingerprint(former)));
+    assert.ok(ledger.includes(RecurrenceModel.getReminderFingerprint(rescheduled)));
+    assert.equal(originNotifications(), firstCheck + 1);
+
+    const beforeRestart = await storedTask("taken");
+    const savedEditReloaded = once(mainWindow.webContents, "did-finish-load");
+    mainWindow.reload();
+    await savedEditReloaded;
+    const afterRestart = await storedTask("taken");
+    assert.deepEqual(afterRestart, beforeRestart);
+    assert.equal(afterRestart.title, savedTaken.title);
+    assert.deepEqual(afterRestart.attachments, savedTaken.attachments);
+    assert.equal((await storedTask("origin")).remindTime, rescheduled.remindTime);
+
     await widgetWindow.webContents.executeJavaScript(`document.getElementById("widget-open-main").click()`);
     await wait(180);
     assert.equal(BrowserWindow.getFocusedWindow()?.id, mainWindow.id);
@@ -406,6 +607,10 @@ app.whenReady().then(async () => {
     failure = error;
   } finally {
     ipcMain.removeHandler("window:set-theme");
+    ipcMain.removeHandler("notify");
+    for (const operation of ["prepare-changes", "commit-changes", "rollback-changes", "get-url"]) {
+      ipcMain.removeHandler(`task-attachment:${operation}`);
+    }
     registration?.dispose();
     controller?.dispose();
     for (const window of BrowserWindow.getAllWindows()) window.destroy();

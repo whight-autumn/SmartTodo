@@ -7,6 +7,7 @@ const path = require("node:path");
 
 const projectRoot = path.resolve(__dirname, "..");
 const testDataPath = path.join(os.tmpdir(), `smart-task-ui-layout-${process.pid}`);
+const taskEditCaptureDir = process.env.SMARTTODO_TASK_EDIT_CAPTURE;
 const captures = {
   desktopLight: path.join(os.tmpdir(), "smart-task-layout-1440-light.png"),
   desktopDark: path.join(os.tmpdir(), "smart-task-layout-1440-dark.png"),
@@ -148,6 +149,51 @@ async function settleVisualState(window, { clearToasts = false } = {}) {
   `);
 }
 
+async function verifyTaskEditorLayout(window, viewport, theme) {
+  await window.webContents.executeJavaScript(`(() => {
+    if (document.documentElement.dataset.theme !== '${theme}') document.getElementById("theme-toggle").click();
+    document.querySelector('[data-id="long-content"] [data-action="edit-note"]').click();
+  })()`);
+  await settleVisualState(window);
+  if (taskEditCaptureDir && viewport.width === 1440 && viewport.zoom === 1) {
+    writeCapture(path.join(taskEditCaptureDir, `task-edit-${theme}.png`), await window.webContents.capturePage());
+  }
+  const result = await window.webContents.executeJavaScript(`(async () => {
+    const modal = document.getElementById("task-note-dialog");
+    const body = modal.querySelector(".dialog-sheet__body");
+    const header = modal.querySelector(".dialog-sheet__head");
+    const titleFocused = document.activeElement.id === "task-edit-title";
+    const inViewport = node => {
+      const { left, right, top, bottom, width } = node.getBoundingClientRect();
+      return width > 0 && left >= -1 && right <= innerWidth + 1 && top >= -1 && bottom <= innerHeight + 1;
+    };
+    const savedHeader = header.getBoundingClientRect().top;
+    const footer = ["task-note-save", "task-note-cancel"].every(id => inViewport(document.getElementById(id)));
+    const attachment = body.querySelector(".task-note-attachment-entry");
+    attachment.scrollIntoView({ block: "end" });
+    await new Promise(requestAnimationFrame);
+    const dialog = {
+      open: modal.open,
+      theme: document.documentElement.dataset.theme,
+      titleFocused,
+      attachment: inViewport(attachment),
+      headerMoved: Math.abs(savedHeader - header.getBoundingClientRect().top),
+      footer,
+      overflow: body.scrollWidth - body.clientWidth
+    };
+    document.getElementById("task-note-cancel").click();
+    return dialog;
+  })()`);
+  const label = `task editor ${viewport.width}x${viewport.height}@${viewport.zoom} ${theme}`;
+  assert.equal(result.open, true, label);
+  assert.equal(result.theme, theme, label);
+  assert.equal(result.titleFocused, true, label);
+  assert.equal(result.attachment, true, label);
+  assert.equal(result.footer, true, label);
+  assert.ok(result.headerMoved <= 1 && result.overflow <= 1, JSON.stringify({ label, ...result }));
+  return { ...viewport, ...result };
+}
+
 app.setPath("userData", testDataPath);
 app.commandLine.appendSwitch("disable-gpu");
 app.commandLine.appendSwitch("force-device-scale-factor", "1");
@@ -262,6 +308,7 @@ app.whenReady().then(async () => {
 
     const results = [];
     const settingsResults = [];
+    const editorResults = [];
     for (const viewport of viewports.filter(matchesFocusedViewport)) {
       window.setSize(viewport.width, viewport.height);
       window.webContents.setZoomFactor(viewport.zoom);
@@ -337,6 +384,9 @@ app.whenReady().then(async () => {
         writeCapture(captures.narrowLight, await window.webContents.capturePage());
       }
       for (const theme of ["light", "dark"]) settingsResults.push(await verifySettingsLayout(window, viewport, theme));
+      if (viewport.width === 1440 || viewport.zoom > 1) {
+        for (const theme of ["light", "dark"]) editorResults.push(await verifyTaskEditorLayout(window, viewport, theme));
+      }
       await window.webContents.executeJavaScript('if (document.documentElement.dataset.theme !== "light") document.getElementById("theme-toggle").click()');
     }
 
@@ -345,12 +395,15 @@ app.whenReady().then(async () => {
       window.webContents.setZoomFactor(viewport.zoom);
       await new Promise(resolve => setTimeout(resolve, 80));
       for (const theme of ["light", "dark"]) settingsResults.push(await verifySettingsLayout(window, viewport, theme));
+      if (viewport.width === 480) {
+        for (const theme of ["light", "dark"]) editorResults.push(await verifyTaskEditorLayout(window, viewport, theme));
+      }
     }
     assert.deepEqual(rendererErrors, [], "no unhandled renderer errors");
     // Existing development CSP warning is retained in the report, not suppressed.
     assert.ok(securityWarnings.every(message => /Insecure Content-Security-Policy/.test(message)), "unexpected Electron security warning");
 
-    process.stdout.write(JSON.stringify({ results, settingsResults, captures, rendererErrors,
+    process.stdout.write(JSON.stringify({ results, settingsResults, editorResults, captures, rendererErrors,
       securityWarnings: { count: securityWarnings.length, messages: [...new Set(securityWarnings)] } }, null, 2) + "\n");
   } finally {
     window.destroy();

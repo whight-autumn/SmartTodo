@@ -1378,10 +1378,6 @@ function reconcileTaskAttachments() {
   });
 }
 
-els.noteInput.addEventListener("input", () => {
-  if (taskNoteDraft) taskNoteDraft.remarks = els.noteInput.value;
-});
-
 els.noteFileButton.addEventListener("click", () => {
   if (!els.noteFileButton.disabled) els.noteFileInput.click();
 });
